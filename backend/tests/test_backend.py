@@ -507,6 +507,7 @@ def test_media_upload_requires_admin_csrf_and_configuration(client, monkeypatch)
 def test_media_upload_validates_files_and_forwards_to_cloudinary(client, monkeypatch):
     import hashlib
     import app.media as media
+    monkeypatch.setenv('CLOUDINARY_FOLDER', 'vsl-connect')
     monkeypatch.setenv('CLOUDINARY_CLOUD_NAME', 'test-cloud')
     monkeypatch.setenv('CLOUDINARY_API_KEY', 'test-key')
     monkeypatch.setenv('CLOUDINARY_API_SECRET', 'test-secret')
@@ -519,8 +520,7 @@ def test_media_upload_validates_files_and_forwards_to_cloudinary(client, monkeyp
     assert client.post('/api/v1/admin/media/upload', content=b'\x89PNG\r\n\x1a\n' + b'a' * 13, headers=headers).status_code == 413
 
     class CloudinaryResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'secure_url': 'https://res.cloudinary.com/test-cloud/image/upload/sample.png', 'public_id': 'vsl-connect/sample', 'resource_type': 'image'}
 
@@ -547,8 +547,7 @@ def test_media_upload_video_and_cloudinary_failure(client, monkeypatch):
     video = b'\x00\x00\x00\x18ftypmp42video'
 
     class CloudinaryResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'secure_url': 'https://res.cloudinary.com/test-cloud/video/upload/sample.mp4', 'public_id': 'vsl-connect/sample', 'resource_type': 'video'}
 
@@ -558,13 +557,29 @@ def test_media_upload_video_and_cloudinary_failure(client, monkeypatch):
         return CloudinaryResponse()
 
     monkeypatch.setattr(media.requests, 'post', cloudinary_post)
-    assert client.post('/api/v1/admin/media/upload', content=video, headers=headers).json()['resource_type'] == 'video'
+    result = client.post('/api/v1/admin/media/upload', content=video, headers=headers)
+    assert result.status_code == 201
+    assert result.json()['resource_type'] == 'video'
     def fail(*args, **kwargs):
         raise media.requests.Timeout('sensitive upstream details')
     monkeypatch.setattr(media.requests, 'post', fail)
     response = client.post('/api/v1/admin/media/upload', content=video, headers=headers)
     assert response.status_code == 502
     assert 'sensitive upstream details' not in response.text
+
+    rejected = media.requests.Response()
+    rejected.status_code = 401
+    rejected._content = b'{"error":{"message":"sensitive upstream details"}}'
+    monkeypatch.setattr(media.requests, 'post', lambda *args, **kwargs: rejected)
+    response = client.post('/api/v1/admin/media/upload', content=video, headers=headers)
+    assert response.status_code == 502
+    assert 'HTTP 401' in response.json()['detail']
+    assert 'sensitive upstream details' not in response.text
+
+    rejected.status_code = 200
+    rejected._content = b'[]'
+    response = client.post('/api/v1/admin/media/upload', content=video, headers=headers)
+    assert response.status_code == 502
 
 
 def test_google_id_token_nonce_and_email_verification(monkeypatch):

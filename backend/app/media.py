@@ -84,30 +84,22 @@ def upload_to_cloudinary(file, content_type: str, resource_type: str, extension:
             files={'file': (f'upload.{extension}', file, content_type)},
             timeout=(10, 180),
         )
-        if not response.ok:
-            err_msg = 'Không thể tải tệp lên Cloudinary.'
-            try:
-                err_data = response.json()
-                if isinstance(err_data, dict) and 'error' in err_data:
-                    c_msg = err_data['error'].get('message')
-                    if c_msg:
-                        err_msg = f'Lỗi Cloudinary ({response.status_code}): {c_msg}'
-            except Exception:
-                err_msg = f'Lỗi Cloudinary ({response.status_code}): {response.text[:200]}'
-            raise HTTPException(status_code=502, detail=err_msg)
-
-        result = response.json()
-        url = result.get('secure_url')
-        public_id = result.get('public_id')
-        if not isinstance(url, str) or not url.startswith('https://') or not isinstance(public_id, str):
-            raise ValueError('Phản hồi từ Cloudinary thiếu secure_url hoặc public_id hợp lệ.')
-        return {'url': url, 'public_id': public_id, 'resource_type': resource_type}
-    except HTTPException:
-        raise
+    except requests.Timeout as exc:
+        raise HTTPException(status_code=502, detail='Cloudinary phản hồi quá lâu. Hãy thử lại.') from exc
     except requests.RequestException as exc:
-        raise HTTPException(status_code=502, detail=f'Lỗi kết nối tới Cloudinary: {str(exc)}')
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f'Lỗi xử lý phản hồi từ Cloudinary: {str(exc)}')
+        raise HTTPException(status_code=502, detail='Không thể kết nối tới Cloudinary. Hãy thử lại.') from exc
+
+    if not 200 <= response.status_code < 300:
+        raise HTTPException(status_code=502, detail=f'Cloudinary từ chối tải tệp (HTTP {response.status_code}).')
+    try:
+        result = response.json()
+    except ValueError:
+        result = None
+    url = result.get('secure_url') if isinstance(result, dict) else None
+    public_id = result.get('public_id') if isinstance(result, dict) else None
+    if not isinstance(url, str) or not url.startswith('https://') or not isinstance(public_id, str) or not public_id:
+        raise HTTPException(status_code=502, detail='Cloudinary trả về dữ liệu tệp không hợp lệ.')
+    return {'url': url, 'public_id': public_id, 'resource_type': resource_type}
 
 
 @router.post('/upload', status_code=201)
