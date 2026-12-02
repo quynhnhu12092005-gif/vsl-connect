@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import heroLaptop from '../assets/vsl-hero-laptop.png';
 import { Icon } from '../components/ui/Icon';
+import { ROOMS_PATH } from '../features/rooms/roomApi';
 
 const highlights = [
   { icon: 'account_tree', title: 'Lộ trình rõ ràng', description: 'Học từ cơ bản đến nâng cao' },
@@ -41,6 +42,22 @@ const journeys = [
     to: '/on-tap',
     iconClass: 'bg-violet-100 text-violet-700',
     cardClass: 'from-violet-50 to-fuchsia-50/60 border-violet-100',
+  },
+  {
+    icon: 'forum',
+    title: 'Công cụ giao tiếp',
+    description: 'Tra từ vựng và chuyển văn bản thành lời nói',
+    to: '/giao-tiep',
+    iconClass: 'bg-teal-100 text-teal-800',
+    cardClass: 'from-teal-50 to-cyan-50/60 border-teal-100',
+  },
+  {
+    icon: 'videocam',
+    title: 'Phòng gọi video',
+    description: 'Thực hành ký hiệu cùng bạn bè',
+    to: ROOMS_PATH,
+    iconClass: 'bg-indigo-100 text-indigo-800',
+    cardClass: 'from-indigo-50 to-sky-50/60 border-indigo-100',
   },
 ];
 
@@ -105,7 +122,7 @@ export function DefaultHomePage() {
           <p className="max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">Chọn một hoạt động phù hợp với mục tiêu học tập của bạn hôm nay.</p>
         </div>
 
-        <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {journeys.map((item) => (
             <Link key={item.to} to={item.to} className={`group relative min-h-[176px] overflow-hidden rounded-2xl border bg-gradient-to-br p-5 transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_28px_-22px_rgba(15,23,42,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${item.cardClass}`}>
               <span className={`inline-flex h-12 w-12 items-center justify-center rounded-xl shadow-sm ${item.iconClass}`}><Icon name={item.icon} className="text-[27px]" /></span>

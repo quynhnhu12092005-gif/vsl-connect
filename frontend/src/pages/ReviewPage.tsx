@@ -9,6 +9,7 @@ import { GameArt } from '../features/review/GameArt';
 import { MatchGame } from '../features/review/MatchGame';
 import { playableSigns, type GameMode, type RoundResult } from '../features/review/gameLogic';
 import { useReviewSigns } from '../features/review/useReviewSigns';
+import { ReviewHistory } from '../features/review/ReviewResultSave';
 import type { Sign } from '../services/api';
 import '../features/review/review.css';
 
@@ -65,6 +66,7 @@ export function ReviewPage() {
       {(loading || error) && <div className="mt-6"><LoadState loading={loading} retry={retry} /></div>}
       {!loading && !error && deck.length < 2 && <div className="mt-6"><EmptyState icon="video_library" title="Bộ từ đang chờ thêm video" description="Các trò chơi dùng ký hiệu có video đã xuất bản. Hãy chọn bộ lọc khác hoặc quay lại khi nội dung đã được bổ sung."><Link to="/tu-dien-ky-hieu" className="review-button review-button--quiet"><Icon name="menu_book" />Khám phá từ điển</Link></EmptyState></div>}
       <section className="review-session" aria-labelledby="review-session-title"><div><p className="theme-eyebrow">TỪNG CHÚT MỘT, MỖI NGÀY</p><h2 id="review-session-title">Nhịp ôn tập hôm nay</h2><p>{results.length ? 'Những lượt chơi bạn vừa hoàn thành trong phiên này.' : 'Hoàn thành một lượt chơi để bắt đầu ghi nhận kết quả trong phiên này.'}</p></div><div className="review-session-stats"><div><Icon name="flag" /><strong>{results.length}</strong><span>Lượt hoàn thành</span></div><div><Icon name="check_circle" /><strong>{summary.correct}</strong><span>Trả lời / ghép đúng</span></div><div><Icon name="track_changes" /><strong>{summary.correct + summary.mistakes > 0 ? `${Math.round(summary.correct / (summary.correct + summary.mistakes) * 100)}%` : '—'}</strong><span>Tỷ lệ đúng</span></div></div><p className="review-session-note">Kết quả trong phiên này, chưa đồng bộ vào tiến độ tài khoản.</p></section>
+      <ReviewHistory />
       <div className="review-learning-note"><Icon name="lightbulb" /><p>Chưa nhớ một ký hiệu? Cứ xem lại video và thử tiếp. Không cần nhanh hơn ai, chỉ cần tiến bộ hơn hôm qua.</p></div>
     </div>
   </div>;

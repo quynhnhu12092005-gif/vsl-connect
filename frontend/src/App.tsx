@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { HomePage } from './pages/HomePage';
 import { LearningPathPage } from './pages/LearningPathPage';
@@ -9,6 +9,7 @@ import { ReviewPage } from './pages/ReviewPage';
 import { CommunicationPage } from './pages/CommunicationPage';
 import { RoomsPage } from './pages/RoomsPage';
 import { MeetingRoomPage } from './features/rooms/MeetingRoomPage';
+import { readRoomCode, roomPath, ROOMS_PATH } from './features/rooms/roomApi';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage } from './pages/LoginPage';
 import { useEffect } from 'react';
@@ -21,6 +22,13 @@ function AdminRedirect() {
     window.location.replace(url.href);
   }, []);
   return <p>Đang chuyển đến trang quản trị...</p>;
+}
+
+function LegacyRoomRedirect() {
+  const { code } = useParams();
+  const { search, hash, state } = useLocation();
+  const roomCode = code ? readRoomCode(code) : null;
+  return <Navigate to={{ pathname: roomCode ? roomPath(roomCode) : ROOMS_PATH, search, hash }} state={state} replace />;
 }
 
 export default function App() {
@@ -47,8 +55,10 @@ export default function App() {
         <Route path="luyen-tap" element={<LessonPage />} />
         <Route path="on-tap" element={<ReviewPage />} />
         <Route path="giao-tiep" element={<CommunicationPage />} />
-        <Route path="giao-tiep/phong" element={<RoomsPage />} />
-        <Route path="giao-tiep/phong/:code" element={<MeetingRoomPage />} />
+        <Route path={ROOMS_PATH} element={<RoomsPage />} />
+        <Route path={`${ROOMS_PATH}/:code`} element={<MeetingRoomPage />} />
+        <Route path="giao-tiep/phong" element={<LegacyRoomRedirect />} />
+        <Route path="giao-tiep/phong/:code" element={<LegacyRoomRedirect />} />
         <Route path="dang-nhap" element={<LoginPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

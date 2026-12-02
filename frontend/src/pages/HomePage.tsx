@@ -7,6 +7,7 @@ import { siteThemes } from '../config/themes';
 import { useTheme } from '../context/ThemeContext';
 import { AnimatedBackdrop } from '../components/common/AnimatedBackdrop';
 import { DefaultHomePage } from './DefaultHomePage';
+import { ROOMS_PATH } from '../features/rooms/roomApi';
 import './themed-home.css';
 
 const journeys = [
@@ -14,7 +15,8 @@ const journeys = [
   { icon: 'auto_stories', title: 'Từ điển ký hiệu', description: 'Tìm một từ, mở thêm một cách diễn đạt.', to: '/tu-dien-ky-hieu' },
   { icon: 'track_changes', title: 'Luyện tập', description: 'Dành thời gian quan sát và thực hành.', to: '/luyen-tap' },
   { icon: 'layers', title: 'Ôn tập', description: 'Ghi nhớ qua những trò chơi tương tác.', to: '/on-tap' },
-  { icon: 'forum', title: 'Giao tiếp', description: 'Mang những điều đã học vào kết nối.', to: '/giao-tiep' },
+  { icon: 'forum', title: 'Công cụ giao tiếp', description: 'Tra từ vựng và chuyển văn bản thành lời nói.', to: '/giao-tiep' },
+  { icon: 'videocam', title: 'Phòng gọi video', description: 'Thực hành ký hiệu cùng bạn bè.', to: ROOMS_PATH },
 ];
 const layoutNotes = {
   patterns: { label: 'GÓC HỌC CỦA BẠN', title: 'Gom từng nét nhỏ, mở những kết nối.', action: 'Chọn một điều để khám phá', detail: 'Mỗi ký hiệu là một nét màu trong hành trình của bạn.' },

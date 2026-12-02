@@ -214,6 +214,39 @@ def test_admin_crud_requires_admin_session_and_csrf(client):
     assert client.get('/api/v1/admin/overview').status_code == 401
 
 
+def test_guest_learning_and_account_owned_saves(client):
+    progress = '/api/v1/learning/progress'
+    completion = '/api/v1/learning/lessons/1/completion'
+    results = '/api/v1/learning/review-results'
+    round_url = results + '/ed548807-9b7d-47e6-a8a4-2143f5b198fd'
+    payload = {'mode': 'match', 'score': 200, 'correct': 2, 'mistakes': 0, 'seconds': 20}
+
+    assert client.get('/api/v1/signs').status_code == 200
+    assert client.get('/api/v1/courses/public/lessons').status_code == 200
+    assert client.get('/api/v1/rooms').status_code == 401
+    assert client.get(progress).status_code == 401
+    assert client.get(results).status_code == 401
+    assert client.put(completion).status_code == 401
+    assert client.put(round_url, json=payload).status_code == 401
+
+    login = client.post('/api/v1/auth/login', json={'email': 'learner@example.com', 'password': 'correct-horse-battery-staple'})
+    csrf = {'X-CSRF-Token': login.json()['csrf_token']}
+    assert client.put(completion).status_code == 403
+    assert client.put(round_url, json=payload).status_code == 403
+    assert client.put('/api/v1/learning/lessons/2/completion', headers=csrf).status_code == 404
+    assert client.put(completion, headers=csrf).status_code == 204
+    assert client.put(completion, headers=csrf).status_code == 204
+    assert client.get(progress).json() == {'completed_lesson_ids': [1], 'total_lessons': 1}
+    assert client.put(round_url, headers=csrf, json={**payload, 'score': -1}).status_code == 422
+    assert client.put(round_url, headers=csrf, json=payload).status_code == 204
+    assert client.put(round_url, headers=csrf, json={**payload, 'score': 900}).status_code == 204
+    assert client.get(results).json() == [payload]
+
+    client.post('/api/v1/auth/login', json={'email': 'admin@example.com', 'password': 'correct-horse-battery-staple'})
+    assert client.get(progress).json()['completed_lesson_ids'] == []
+    assert client.get(results).json() == []
+
+
 def test_learner_cannot_access_admin_api(client):
     login = client.post('/api/v1/auth/login', json={'email': 'learner@example.com', 'password': 'correct-horse-battery-staple'})
     assert login.status_code == 200

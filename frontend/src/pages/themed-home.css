@@ -1,4 +1,4 @@
-/* Compact home compositions keep all five study destinations close to the introduction. */
+/* Compact home compositions keep study and communication destinations close to the introduction. */
 .theme-symbol { display: inline-block; width: 1em; height: 1.1em; flex-shrink: 0; vertical-align: middle; overflow: visible; }
 .theme-symbol-accent { color: var(--theme-secondary); fill: currentColor; }
 .theme-symbol--puppets .theme-symbol-accent { fill: none; }
@@ -24,7 +24,7 @@
 .cultural-section-heading h2 { font-size: 1rem; font-weight: 600; }
 .cultural-section-heading > span { display: inline-flex; align-items: center; gap: .4rem; color: rgb(var(--text-secondary)); font-size: .7rem; }
 .cultural-section-heading > span .material-symbols-outlined { font-size: 16px; }
-.cultural-journeys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .75rem; }
+.cultural-journeys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .75rem; }
 .cultural-journey { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; min-width: 0; min-height: 110px; padding: .9rem .65rem; border: 1px solid rgb(var(--surface-border)); background: rgb(var(--surface-card)); transition: border-color .2s, transform .2s, box-shadow .2s; }
 .cultural-journey:hover { border-color: var(--theme-accent); transform: translateY(-3px); box-shadow: 0 10px 25px -20px var(--theme-ink); }
 .cultural-journey-number { position: absolute; top: .5rem; left: .65rem; font-size: .6rem; color: rgb(var(--text-secondary)); }
@@ -104,19 +104,6 @@
 .cultural-home--winter .cultural-journey,
 .cultural-home--winter .cultural-icon { border-radius: .875rem; }
 
-/* The home page uses a single top bar so the complete study frame stays in view. */
-:root[data-site-theme] .site-shell--compact-home { padding-left: 0; }
-:root[data-site-theme] .site-shell--compact-home .site-header { position: sticky; top: 0; bottom: auto; left: auto; width: auto; margin: 0; border-radius: 0; border-right: 0; }
-:root[data-site-theme] .site-shell--compact-home .site-header-inner { display: flex; flex-direction: row; align-items: center; height: auto; min-height: 68px; gap: .75rem; padding: .4rem clamp(1rem, 2.5vw, 2.5rem); }
-:root[data-site-theme] .site-shell--compact-home .site-brand { gap: .5rem; }
-:root[data-site-theme] .site-shell--compact-home .site-brand > span { font-size: 18px; }
-:root[data-site-theme] .site-shell--compact-home .site-brand img { width: 36px; height: 36px; }
-:root[data-site-theme] .site-shell--compact-home .site-desktop-nav { flex: 1; flex-direction: row; align-items: center; justify-content: center; gap: .1rem; padding: 0; border-top: 0; overflow-x: auto; }
-:root[data-site-theme] .site-shell--compact-home .site-desktop-nav a { min-height: 40px; padding: .5rem .65rem; font-size: .8rem; }
-:root[data-site-theme] .site-shell--compact-home .site-header-actions { margin: 0 0 0 auto; flex-wrap: nowrap; gap: .4rem; }
-:root[data-site-theme] .site-shell--compact-home .site-header-actions > a { width: auto; margin-top: 0; }
-:root[data-site-theme] .site-shell--compact-home .site-header-actions > a > span { max-width: 96px; }
-:root[data-site-theme] .site-shell--compact-home .site-header-inner > span { display: none; }
 .site-shell--compact-home .site-footer > div { padding-block: 1rem; font-size: .75rem; }
 
 @media (max-width: 1000px) {
@@ -158,9 +145,7 @@
 @media (max-width: 480px) {
   .cultural-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .cultural-journeys { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cultural-journey:last-child { grid-column: 1 / -1; flex-direction: row; min-height: 68px; }
   .cultural-home--puppets .cultural-journeys { padding: .6rem; }
-  .cultural-home--puppets .cultural-journey:last-child { min-height: 68px; }
   .cultural-home--dongho { padding: 1rem; }
   .cultural-artwork { height: 210px; }
 }

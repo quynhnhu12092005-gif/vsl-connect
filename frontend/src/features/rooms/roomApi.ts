@@ -42,7 +42,7 @@ export function readRoomCode(value: string): string | null {
   if (/^https?:\/\//i.test(code)) {
     try {
       const path = new URL(code).pathname;
-      const match = /^\/giao-tiep\/phong\/([A-Z2-9-]+)\/?$/i.exec(path);
+      const match = /^\/(?:phong-goi-video|giao-tiep\/phong)\/([A-Z2-9-]+)\/?$/i.exec(path);
       if (!match) return null;
       code = match[1];
     } catch { return null; }
@@ -51,7 +51,7 @@ export function readRoomCode(value: string): string | null {
   return /^[A-HJ-NP-Z2-9]{10}$/.test(code) ? code : null;
 }
 
-export const ROOMS_PATH = '/giao-tiep/phong';
+export const ROOMS_PATH = '/phong-goi-video';
 export const roomPath = (code: string) => `${ROOMS_PATH}/${code}`;
 export const roomInvite = (code: string) => `${window.location.origin}${roomPath(code)}`;
 
@@ -71,13 +71,19 @@ export function rememberRoomClient(code: string, clientId: string) {
 }
 
 export function rememberRoomReturn(code?: string) {
-  try { sessionStorage.setItem('vsl-room-return', code ? roomPath(code) : ROOMS_PATH); } catch { /* user can reopen invite */ }
+  try {
+    sessionStorage.setItem('vsl-room-return', code ? roomPath(code) : ROOMS_PATH);
+    sessionStorage.removeItem('vsl-learning-return');
+  } catch { /* user can reopen invite */ }
 }
 
 export function takeRoomReturn(): string | null {
   try {
     const value = sessionStorage.getItem('vsl-room-return');
     sessionStorage.removeItem('vsl-room-return');
-    return value && /^\/giao-tiep(?:\/phong(?:\/[A-HJ-NP-Z2-9]{10})?)?$/.test(value) ? value : null;
+    if (!value) return null;
+    if (value === '/giao-tiep' || value === '/giao-tiep/phong' || value === ROOMS_PATH) return ROOMS_PATH;
+    const code = /^\/(?:phong-goi-video|giao-tiep\/phong)\/([A-HJ-NP-Z2-9]{10})$/.exec(value)?.[1];
+    return code ? roomPath(code) : null;
   } catch { return null; }
 }

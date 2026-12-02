@@ -5,6 +5,8 @@ import { Icon } from '../components/ui/Icon';
 import { ThemeIcon } from '../components/ui/ThemeIcon';
 import { Pagination } from '../components/ui/Pagination';
 import { type Course, useApi } from '../services/api';
+import { useAdminResource, type AuthSession } from '../services/adminApi';
+import { ProgressSummary, SaveLoginLink } from '../features/learning/Progress';
 import './learning.css';
 
 const PAGE_SIZE = 20;
@@ -21,6 +23,7 @@ function scrollToSection(target: string) {
 }
 
 export function LearningPathPage() {
+  const { data: session, loading: checkingSession } = useAdminResource<AuthSession>('/auth/me');
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const [difficulty, setDifficulty] = useState('');
@@ -68,10 +71,13 @@ export function LearningPathPage() {
           </section>
 
           <section id="learning-progress" className="mt-9 scroll-mt-28 rounded-xl border border-slate-200 bg-surface-card p-5 shadow-[0_14px_28px_-24px_rgba(15,23,42,0.45)] dark:border-slate-800 dark:bg-slate-900 sm:p-6" aria-labelledby="learning-progress-title">
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:items-center">
-              <div><div className="flex items-center justify-between gap-4"><div className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300"><Icon name="track_changes" className="text-[23px]" /></span><div><h2 id="learning-progress-title" className="text-xl font-semibold text-slate-950 dark:text-white">Tiến độ học tập</h2><p className="text-sm text-slate-500 dark:text-slate-400">Bắt đầu một khóa học để theo dõi tiến độ.</p></div></div><strong className="text-xl font-semibold text-emerald-700 dark:text-emerald-300">0%</strong></div><div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full w-0 rounded-full bg-gradient-to-r from-emerald-400 to-teal-400" /></div></div>
-              <div className="grid grid-cols-3 divide-x divide-slate-200 border-t border-slate-200 pt-5 dark:divide-slate-800 dark:border-slate-800 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"><div className="px-2 first:pl-0"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300"><Icon name="menu_book" className="text-[20px]" /></span><strong className="mt-2 block text-xl text-slate-950 dark:text-white">{courses?.length ?? 0}</strong><span className="text-xs font-medium text-slate-500 dark:text-slate-400">Khóa học</span></div><div className="px-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300"><Icon name="smart_display" className="text-[20px]" /></span><strong className="mt-2 block text-xl text-slate-950 dark:text-white">0</strong><span className="text-xs font-medium text-slate-500 dark:text-slate-400">Bài học</span></div><div className="px-3"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300"><Icon name="task_alt" className="text-[20px]" /></span><strong className="mt-2 block text-xl text-slate-950 dark:text-white">0</strong><span className="text-xs font-medium text-slate-500 dark:text-slate-400">Hoàn thành</span></div></div>
-            </div>
+            <h2 id="learning-progress-title" className="mb-3 text-xl font-semibold">Tiến độ học tập</h2>
+            {session ? <ProgressSummary key={session.user.id} />
+              : checkingSession ? <p role="status">Đang kiểm tra phiên đăng nhập…</p>
+              : <div className="space-y-3">
+                <p className="text-sm text-on-surface-variant">Bạn có thể xem bài học ngay. Đăng nhập để ghi lại các bài đã hoàn thành.</p>
+                <SaveLoginLink destination="/lo-trinh-hoc-tap#learning-progress">Đăng nhập để lưu tiến độ</SaveLoginLink>
+              </div>}
           </section>
         </main>
       </div>

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { Sign } from '../../services/api';
 import { Icon } from '../../components/ui/Icon';
 import { formatTime, type RoundResult } from './gameLogic';
+import { ReviewResultSave } from './ReviewResultSave';
 
 export const gameNames = { blocks: 'Khối hộp', match: 'Ghép thẻ', blast: 'Blast' };
 
@@ -30,6 +31,7 @@ export function RoundSummary({ result, onReplay, onExit }: { result: RoundResult
   useEffect(() => { heading.current?.focus(); }, []);
   return <section className="review-summary" aria-label="Kết quả lượt chơi"><div className="review-summary-medal"><Icon name="emoji_events" className="text-[40px]" /></div><p className="theme-eyebrow">HOÀN THÀNH LƯỢT {gameNames[result.mode].toLocaleUpperCase('vi-VN')}</p><h2 ref={heading} tabIndex={-1}>Thêm một bước tiến nhỏ!</h2><p>Mỗi lần nhớ lại là một lần ghi nhớ sâu hơn.</p><div className="review-game-stats"><GameStat label="Điểm trò chơi" value={result.score} /><GameStat label="Trả lời đúng" value={result.correct} /><GameStat label="Lượt sai / bỏ lỡ" value={result.mistakes} /><GameStat label="Thời gian" value={formatTime(result.seconds)} /></div>
     {result.review.length > 0 && <div className="review-summary-words"><h3>Dành thêm một chút thời gian cho</h3><div>{result.review.map(sign => <span key={sign.id}>{sign.label}<small>{sign.region}</small></span>)}</div><p>Bạn có thể xem lại video của các từ này trong Từ điển.</p></div>}
-    <div className="review-summary-actions"><button type="button" className="review-button" onClick={onReplay}><Icon name="replay" />Chơi lại</button><button type="button" className="review-button review-button--quiet" onClick={onExit}>Chọn trò khác<Icon name="arrow_forward" /></button></div><p className="review-session-note">Kết quả trong phiên này, chưa đồng bộ vào tiến độ tài khoản.</p>
+    <div className="review-summary-actions"><button type="button" className="review-button" onClick={onReplay}><Icon name="replay" />Chơi lại</button><button type="button" className="review-button review-button--quiet" onClick={onExit}>Chọn trò khác<Icon name="arrow_forward" /></button></div>
+    <ReviewResultSave result={result} />
   </section>;
 }

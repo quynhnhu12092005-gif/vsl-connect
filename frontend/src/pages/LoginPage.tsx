@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { takeRoomReturn } from '../features/rooms/roomApi';
+import { takeLearningReturn } from '../features/learning/Progress';
 import { GoogleAction, GoogleError, GoogleSuccess } from '../components/auth/GoogleActions';
 import { AccountProfile } from '../features/account/AccountProfile';
 import { GoogleVerification } from '../features/account/GoogleVerification';
@@ -22,7 +23,8 @@ export function LoginPage() {
 
   useEffect(() => {
     if (session && !googlePending) {
-      const destination = takeRoomReturn();
+      const roomDestination = takeRoomReturn();
+      const destination = takeLearningReturn() ?? roomDestination;
       if (destination) navigate(destination, { replace: true });
     }
   }, [session, googlePending, navigate]);

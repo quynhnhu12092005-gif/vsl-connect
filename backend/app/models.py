@@ -162,6 +162,18 @@ class QuizAttempt(Base):
     __table_args__ = (CheckConstraint('score >= 0 AND score <= 100', name='ck_quiz_attempt_score'),)
 
 
+class ReviewResult(Base):
+    __tablename__ = 'review_results'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    round_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(8))
+    score: Mapped[int]
+    correct: Mapped[int]
+    mistakes: Mapped[int]
+    seconds: Mapped[int]
+    completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ReviewSchedule(Base):
     __tablename__ = 'review_schedules'
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='RESTRICT'), primary_key=True)
