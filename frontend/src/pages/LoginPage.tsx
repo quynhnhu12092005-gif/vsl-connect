@@ -5,17 +5,31 @@ import { takeLearningReturn } from '../features/learning/Progress';
 import { GoogleAction, GoogleError, GoogleSuccess } from '../components/auth/GoogleActions';
 import { AccountProfile } from '../features/account/AccountProfile';
 import { GoogleVerification } from '../features/account/GoogleVerification';
-import { ApiError, type AuthSession, getSession, login, logout, register } from '../services/adminApi';
+import {
+  ApiError,
+  type AuthSession,
+  type RegistrationChallenge,
+  cancelRegistration,
+  getRegistrationPending,
+  getSession,
+  login,
+  logout,
+  register,
+  resendRegistrationCode,
+  verifyRegistration,
+} from '../services/adminApi';
 
 export function LoginPage() {
   const navigate = useNavigate();
   const [session, setSession] = useState<AuthSession | null>(null);
   const [googlePending, setGooglePending] = useState(() => new URLSearchParams(window.location.search).get('google_pending') === '1');
+  const [registrationChallenge, setRegistrationChallenge] = useState<RegistrationChallenge | null>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
   const [registering, setRegistering] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
@@ -38,7 +52,29 @@ export function LoginPage() {
         }
       })
       .finally(() => setLoading(false));
+    getRegistrationPending()
+      .then((challenge) => {
+        setRegistrationChallenge(challenge);
+        setRegistering(false);
+      })
+      .catch((err: unknown) => {
+        if (!(err instanceof ApiError && err.status === 400)) {
+          setError(err instanceof Error ? err.message : 'Không thể kiểm tra yêu cầu xác thực email.');
+        }
+      });
   }, []);
+
+  useEffect(() => {
+    if (!registrationChallenge) return;
+    const timer = window.setInterval(() => {
+      setRegistrationChallenge((challenge) => challenge && {
+        ...challenge,
+        expires_in: Math.max(0, challenge.expires_in - 1),
+        resend_after: Math.max(0, challenge.resend_after - 1),
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [registrationChallenge !== null]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,8 +90,8 @@ export function LoginPage() {
           setError('Mật khẩu xác nhận không khớp.');
           return;
         }
-        const result = await register(displayName.trim(), email, password);
-        setSuccess(result.detail);
+        const challenge = await register(displayName.trim(), email, password);
+        setRegistrationChallenge(challenge);
         setRegistering(false);
         setConfirmPassword('');
       } else {
@@ -65,6 +101,55 @@ export function LoginPage() {
       setPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể đăng nhập.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmRegistration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!registrationChallenge) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await verifyRegistration(verificationCode, registrationChallenge.csrf_token);
+      setSession(updated);
+      setRegistrationChallenge(null);
+      setVerificationCode('');
+      setSuccess('Đã xác thực email và tạo tài khoản thành công.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể xác thực email.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendRegistration() {
+    if (!registrationChallenge) return;
+    setBusy(true);
+    setError('');
+    try {
+      setRegistrationChallenge(await resendRegistrationCode(registrationChallenge.csrf_token));
+      setVerificationCode('');
+      setSuccess('Đã gửi mã xác thực mới.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể gửi lại mã xác thực.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function abandonRegistration() {
+    if (!registrationChallenge) return;
+    setBusy(true);
+    try {
+      await cancelRegistration(registrationChallenge.csrf_token);
+      setRegistrationChallenge(null);
+      setVerificationCode('');
+      setRegistering(true);
+      setSuccess('Đã hủy yêu cầu đăng ký.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể hủy yêu cầu đăng ký.');
     } finally {
       setBusy(false);
     }
@@ -90,6 +175,32 @@ export function LoginPage() {
 
   if (googlePending) return <div className="mx-auto max-w-xl px-5 py-10"><GoogleVerification onVerified={updated => { setSession(updated); setGooglePending(false); }} onCancel={() => setGooglePending(false)} /></div>;
   if (session) return <AccountProfile session={session} onSessionChange={setSession} onSignOut={signOut} error={error} />;
+  if (registrationChallenge) return (
+    <div className="mx-auto max-w-md px-4 py-12">
+      <section className="rounded-3xl border border-surface-container bg-surface-container-lowest p-6 shadow-lift sm:p-8">
+        <h1 className="text-headline-xl">Xác thực email</h1>
+        <p className="mt-3 text-body-md text-on-surface-variant">Mã gồm 6 chữ số đã được gửi tới <strong>{registrationChallenge.email}</strong>. Mã có hiệu lực trong {Math.ceil(registrationChallenge.expires_in / 60)} phút.</p>
+        {error && <p role="alert" className="mt-4 rounded-xl bg-error-container p-3 text-body-sm text-error">{error}</p>}
+        {success && <p role="status" className="mt-4 rounded-xl bg-secondary-container p-3 text-body-sm text-on-secondary-container">{success}</p>}
+        <form onSubmit={confirmRegistration}>
+          <label className="mt-6 block text-label-md">
+            Mã xác thực
+            <input required autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, ''))}
+              className="mt-2 w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 py-2.5 text-body-md transition-colors focus:border-primary" />
+          </label>
+          <button disabled={busy || verificationCode.length !== 6 || registrationChallenge.expires_in === 0} type="submit" className="mt-6 w-full rounded-xl bg-primary p-3 text-label-md text-on-primary transition-colors hover:bg-primary-container disabled:opacity-60">
+            {busy ? 'Đang xác thực...' : 'Xác thực và tạo tài khoản'}
+          </button>
+        </form>
+        <div className="mt-4 flex items-center justify-between gap-4 text-body-sm">
+          <button type="button" disabled={busy || registrationChallenge.resend_after > 0 || registrationChallenge.expires_in === 0} onClick={() => void resendRegistration()} className="text-primary underline disabled:opacity-60">
+            {registrationChallenge.resend_after > 0 ? `Gửi lại sau ${registrationChallenge.resend_after}s` : 'Gửi lại mã'}
+          </button>
+          <button type="button" disabled={busy} onClick={() => void abandonRegistration()} className="text-on-surface-variant underline disabled:opacity-60">Hủy đăng ký</button>
+        </div>
+      </section>
+    </div>
+  );
 
   return (
     <div className="mx-auto max-w-md px-4 py-12">

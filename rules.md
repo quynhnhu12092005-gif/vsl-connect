@@ -1,5 +1,7 @@
 # VSL Connect — AI Coding Rules
 
+> **Legacy:** `AGENTS.md` và `.rules/` là hệ thống rule hiện hành. File này được giữ để tham khảo lịch sử; các mô tả giai đoạn, cấu trúc và công nghệ dự kiến bên dưới có thể đã lỗi thời. Khi mâu thuẫn, áp dụng `AGENTS.md` và rule domain tương ứng.
+
 > **Purpose:** Mandatory engineering instructions for AI coding assistants working on VSL Connect. Read this file before planning, writing, modifying, or reviewing code.
 >
 > **Priority:** Follow the user's current explicit request, then these project rules, then existing repository conventions. If requirements conflict or are ambiguous, explain the conflict and ask before making irreversible changes.

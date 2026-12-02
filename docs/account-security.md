@@ -2,9 +2,11 @@
 
 ## Chức năng
 
+- Đăng ký không tạo tài khoản ngay. Hệ thống gửi mã sáu chữ số tới email đã nhập; chỉ sau khi nhập đúng mã trong 10 phút, tài khoản mới được tạo và đăng nhập. Email đã tồn tại trả về lỗi rõ ràng, không thay mật khẩu hay ghi đè tài khoản cũ.
 - Người đã đăng nhập có thể sửa tên hiển thị, giới tính (không bắt buộc) và số điện thoại (không bắt buộc). Số điện thoại được chuẩn hóa, gồm 8–15 chữ số và có thể có dấu `+` đầu tiên. Email đăng nhập và vai trò không thể sửa từ API hồ sơ cá nhân.
 - Đổi mật khẩu cần mật khẩu hiện tại hoặc mã gửi đến email tài khoản. Mật khẩu mới có 12–128 ký tự. Sau khi đổi, các cookie phiên cũ không còn hợp lệ; trình duyệt hiện tại nhận phiên và CSRF token mới.
 - Google OAuth tiếp tục dùng authorization code, PKCE, state và nonce. Sau callback, chưa tạo tài khoản mới, chưa đăng nhập và chưa thay liên kết: trình duyệt được chuyển đến màn hình nhập mã.
+- Mỗi tài khoản VSL chỉ giữ một `google_sub`, và mỗi tài khoản Google cũng chỉ liên kết được một tài khoản VSL. Liên kết một Google khác cần hủy liên kết cũ trước.
 - Đăng nhập Google cũng cần mã email. Khi liên kết/đổi sang Google có email khác email tài khoản, phải nhập hai mã độc lập, gửi đến hai địa chỉ. Tài khoản Google đã thuộc người khác không thể chuyển sang người dùng hiện tại.
 - Hủy liên kết cần mật khẩu hiện tại và mã email. Người dùng Google mới chưa có mật khẩu phải đặt mật khẩu bằng mã email trước, để giữ phương thức đăng nhập dự phòng. Tài khoản Google từ phiên bản cũ vẫn có thể đặt lại mật khẩu qua email trong trang tài khoản nếu không biết mật khẩu hiện tại.
 
@@ -15,8 +17,8 @@
 ```dotenv
 GOOGLE_CLIENT_ID=your-client-id
 GOOGLE_CLIENT_SECRET=your-client-secret
-GOOGLE_REDIRECT_URI=http://localhost:8080/api/v1/auth/google/callback
-GOOGLE_ADMIN_REDIRECT_URI=http://127.0.0.1:8080/api/v1/auth/google/callback
+GOOGLE_REDIRECT_URI=http://localhost:5173/api/v1/auth/google/callback
+GOOGLE_ADMIN_REDIRECT_URI=http://127.0.0.1:5173/api/v1/auth/google/callback
 SMTP_HOST=smtp-relay.brevo.com
 SMTP_PORT=587
 SMTP_SECURITY=starttls
@@ -37,7 +39,7 @@ Trong trang SMTP của Brevo, sao chép đúng **SMTP login** vào `SMTP_USERNAM
 
 ## Địa chỉ cục bộ
 
-Trang học viên dùng `http://localhost:8080`; trang quản trị dùng `http://127.0.0.1:8080`. Google chấp nhận địa chỉ loopback cho môi trường phát triển, còn `admin.localhost` không đáp ứng quy tắc tên miền callback. Địa chỉ admin cũ tự chuyển sang `127.0.0.1`, giữ tham số URL. Hai địa chỉ giữ cookie phiên riêng; sau khi đổi địa chỉ admin, đăng nhập lại ở địa chỉ mới.
+Trang học viên dùng `http://localhost:5173`; trang quản trị dùng `http://127.0.0.1:5173`. Google chấp nhận địa chỉ loopback cho môi trường phát triển, còn `admin.localhost` không đáp ứng quy tắc tên miền callback. Địa chỉ admin cũ tự chuyển sang `127.0.0.1`, giữ tham số URL. Hai địa chỉ giữ cookie phiên riêng; sau khi đổi địa chỉ admin, đăng nhập lại ở địa chỉ mới.
 
 Tham chiếu: [Quy tắc redirect URI của Google](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
 

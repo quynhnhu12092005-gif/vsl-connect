@@ -18,6 +18,13 @@ export type AdminUser = {
 
 export type AuthSession = { user: AdminUser; csrf_token: string };
 export type SeasonalAppearance = { winter_enabled: boolean; revision: number };
+export type RegistrationChallenge = {
+  detail: string;
+  email: string;
+  csrf_token: string;
+  expires_in: number;
+  resend_after: number;
+};
 export type AdminOverview = { courses: number; lessons: number; signs: number; users: number };
 
 export type AdminCourse = {
@@ -103,7 +110,15 @@ export async function login(email: string, password: string) {
   notifySessionChanged(session);
   return session;
 }
-export const register = (display_name: string, email: string, password: string) => apiRequest<{ detail: string }>('/auth/register', { method: 'POST', body: { display_name, email, password } });
+export const register = (display_name: string, email: string, password: string) => apiRequest<RegistrationChallenge>('/auth/register', { method: 'POST', body: { display_name, email, password } });
+export const getRegistrationPending = () => apiRequest<RegistrationChallenge>('/auth/register/pending');
+export const resendRegistrationCode = (csrfToken: string) => apiRequest<RegistrationChallenge>('/auth/register/resend', { method: 'POST', csrfToken });
+export const cancelRegistration = (csrfToken: string) => apiRequest<{ detail: string }>('/auth/register/cancel', { method: 'POST', csrfToken });
+export async function verifyRegistration(code: string, csrfToken: string) {
+  const session = await apiRequest<AuthSession>('/auth/register/verify', { method: 'POST', body: { code }, csrfToken });
+  notifySessionChanged(session);
+  return session;
+}
 export async function logout(csrfToken: string) {
   await apiRequest<void>('/auth/logout', { method: 'POST', csrfToken });
   notifySessionChanged(null);

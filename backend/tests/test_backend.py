@@ -275,31 +275,43 @@ def test_admin_audit_logs_record_content_changes(client):
     assert 'password' not in str(logs).lower()
 
 
-def test_registration_creates_learner_and_preserves_existing_account(client, monkeypatch):
+def test_registration_requires_email_verification_before_creating_account(client, monkeypatch):
     payload = {'email': ' New@Example.com ', 'display_name': '  New learner  ', 'password': 'a-strong-password'}
     from collections import defaultdict
     monkeypatch.setattr('app.auth._registration_attempts', defaultdict(list))
+    mailbox = []
+    monkeypatch.setattr('app.verification.send_verification_email', lambda email, code: mailbox.append((email, code)))
     response = client.post('/api/v1/auth/register', json=payload)
     assert response.status_code == 202
     assert client.get('/api/v1/auth/me').status_code == 401
-    duplicate = client.post('/api/v1/auth/register', json={**payload, 'password': 'different-password'})
-    assert duplicate.status_code == response.status_code
-    assert duplicate.json() == response.json()
     with Session(get_engine()) as session:
         from sqlalchemy import select
         user = session.scalar(select(User).where(User.email == 'new@example.com'))
+        assert user is None
+    pending = client.get('/api/v1/auth/register/pending')
+    assert pending.status_code == 200
+    assert pending.json()['email'] == 'n***@example.com'
+    assert client.post('/api/v1/auth/register/verify', json={'code': mailbox[-1][1]}).status_code == 403
+    verified = client.post(
+        '/api/v1/auth/register/verify',
+        json={'code': mailbox[-1][1]},
+        headers={'X-CSRF-Token': pending.json()['csrf_token']},
+    )
+    assert verified.status_code == 200
+    assert verified.json()['user']['role'] == 'learner'
+    with Session(get_engine()) as session:
+        user = session.scalar(select(User).where(User.email == 'new@example.com'))
         assert user.display_name == 'New learner'
-        assert user.role == 'learner'
         assert user.password_hash != payload['password']
-    login = client.post('/api/v1/auth/login', json={'email': 'new@example.com', 'password': payload['password']})
-    assert login.status_code == 200
-    assert login.json()['user']['role'] == 'learner'
-    assert client.get('/api/v1/admin/overview').status_code == 403
+    assert client.get('/api/v1/auth/me').status_code == 200
+    duplicate = client.post('/api/v1/auth/register', json={**payload, 'password': 'different-password'})
+    assert duplicate.status_code == 409
 
 
 def test_registration_validation_and_rate_limit(client, monkeypatch):
     from collections import defaultdict
     monkeypatch.setattr('app.auth._registration_attempts', defaultdict(list))
+    monkeypatch.setattr('app.verification.send_verification_email', lambda _email, _code: None)
     payload = {'email': 'new@example.com', 'display_name': 'Learner', 'password': 'a-strong-password'}
     for invalid in ({'email': 'bad-email'}, {'display_name': '   '}, {'password': 'short'}, {'role': 'admin'}):
         assert client.post('/api/v1/auth/register', json={**payload, **invalid}).status_code == 422

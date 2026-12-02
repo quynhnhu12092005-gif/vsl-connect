@@ -30,8 +30,8 @@ from collections import defaultdict
 
 router = APIRouter(prefix='/api/v1/auth/google', tags=['authentication'])
 STATE_COOKIE = 'vsl_google_oauth'
-DEFAULT_REDIRECT_URI = 'http://localhost:8080/api/v1/auth/google/callback'
-DEFAULT_ADMIN_REDIRECT_URI = 'http://127.0.0.1:8080/api/v1/auth/google/callback'
+DEFAULT_REDIRECT_URI = 'http://localhost:5173/api/v1/auth/google/callback'
+DEFAULT_ADMIN_REDIRECT_URI = 'http://127.0.0.1:5173/api/v1/auth/google/callback'
 _unlink_attempts = defaultdict(list)
 logger = logging.getLogger(__name__)
 

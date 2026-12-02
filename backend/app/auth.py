@@ -2,17 +2,20 @@
 
 import hmac
 import os
+import secrets
 import time
 from collections import defaultdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app import verification as codes
 from app.dependencies import Db
-from app.models import SeasonalAppearance, User
-from app.schemas import AuthSessionOut, LoginInput, RegistrationInput, SeasonalAppearanceOut
+from app.models import AccountVerification, SeasonalAppearance, User
+from app.schemas import AuthSessionOut, LoginInput, RegistrationInput, SeasonalAppearanceOut, VerificationInput
 from app.security import create_session, credential_version, hash_password, read_session, verify_password
 
 
@@ -61,6 +64,36 @@ def require_admin_write(request: Request, user: AdminUser) -> User:
 AdminWriter = Annotated[User, Depends(require_admin_write)]
 
 
+def _set_verification_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        codes.COOKIE,
+        token,
+        max_age=600,
+        httponly=True,
+        secure=os.environ.get('AUTH_COOKIE_SECURE', 'false').lower() == 'true',
+        samesite='lax',
+        path=codes.COOKIE_PATH,
+    )
+    response.headers['Cache-Control'] = 'no-store'
+
+
+def _registration_challenge(row: AccountVerification, token: str, details: dict) -> dict:
+    return {
+        'detail': 'Đã gửi mã xác thực đến email đăng ký. Nhập mã để hoàn tất tạo tài khoản.',
+        'email': codes.mask(details['email']),
+        'csrf_token': codes.csrf_for(token),
+        'expires_in': max(0, int((row.expires_at - codes.now()).total_seconds())),
+        'resend_after': max(0, 60 - int((codes.now() - row.sent_at).total_seconds())),
+    }
+
+
+def _pending_registration(request: Request, db: Db, require_csrf: bool = False):
+    row, token, details = codes.pending(db, request, require_csrf)
+    if row.purpose != 'registration':
+        raise HTTPException(status_code=400, detail='Yêu cầu xác thực đăng ký không hợp lệ.')
+    return row, token, details
+
+
 @router.post('/register', status_code=202)
 def register(payload: RegistrationInput, request: Request, db: Db):
     client_key = request.client.host if request.client else 'unknown'
@@ -72,16 +105,105 @@ def register(payload: RegistrationInput, request: Request, db: Db):
     attempts.append(now)
     _registration_attempts[client_key] = attempts
 
-    password_hash = hash_password(payload.password)
-    if not db.scalar(select(User.id).where(User.email == payload.email)):
-        db.add(User(email=payload.email, display_name=payload.display_name, password_hash=password_hash, role='learner'))
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            if not db.scalar(select(User.id).where(User.email == payload.email)):
-                raise
-    return {'detail': 'Nếu email có thể đăng ký, tài khoản đã được tạo. Hãy thử đăng nhập.'}
+    if db.scalar(select(User.id).where(User.email == payload.email)):
+        raise HTTPException(status_code=409, detail='Email này đã được sử dụng. Hãy đăng nhập hoặc dùng email khác.')
+
+    token = codes.issue(
+        db,
+        'registration',
+        payload.email,
+        {'display_name': payload.display_name, 'password_hash': hash_password(payload.password)},
+    )
+    row = db.scalar(select(AccountVerification).where(AccountVerification.token_hash == codes.digest(token)))
+    response = JSONResponse(_registration_challenge(row, token, {'email': payload.email}), status_code=202)
+    _set_verification_cookie(response, token)
+    return response
+
+
+@router.get('/register/pending')
+def registration_pending(request: Request, db: Db):
+    row, token, details = _pending_registration(request, db)
+    response = JSONResponse(_registration_challenge(row, token, details))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@router.post('/register/resend')
+def resend_registration_code(request: Request, db: Db):
+    row, token, details = _pending_registration(request, db, True)
+    retry_after = max(0, 60 - int((codes.now() - row.sent_at).total_seconds()))
+    if retry_after or row.send_count >= 3:
+        raise HTTPException(
+            status_code=429,
+            detail='Chờ ít nhất 60 giây giữa các lần gửi; tối đa 3 lần gửi mỗi yêu cầu.',
+            headers={'Retry-After': str(max(1, retry_after))},
+        )
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    row.code_hash = codes.digest(f'{token}:{code}')
+    row.sent_at = codes.now()
+    row.send_count += 1
+    db.commit()
+    try:
+        codes.send_verification_email(details['email'], code)
+    except HTTPException:
+        row.consumed = True
+        db.commit()
+        raise
+    return _registration_challenge(row, token, details)
+
+
+@router.post('/register/cancel')
+def cancel_registration(request: Request, db: Db):
+    row, _, _ = _pending_registration(request, db, True)
+    row.consumed = True
+    db.commit()
+    response = JSONResponse({'detail': 'Đã hủy yêu cầu đăng ký.'})
+    response.delete_cookie(codes.COOKIE, path=codes.COOKIE_PATH)
+    return response
+
+
+@router.post('/register/verify', response_model=AuthSessionOut)
+def verify_registration(payload: VerificationInput, request: Request, response: Response, db: Db):
+    row, token, details = _pending_registration(request, db, True)
+    codes.check_codes(db, row, token, payload.code)
+    display_name = details.get('display_name')
+    password_hash = details.get('password_hash')
+    if not isinstance(display_name, str) or not display_name.strip() or not isinstance(password_hash, str) or not password_hash:
+        row.consumed = True
+        db.commit()
+        raise HTTPException(status_code=400, detail='Dữ liệu đăng ký không hợp lệ. Hãy đăng ký lại.')
+    if db.scalar(select(User.id).where(User.email == details['email'])):
+        row.consumed = True
+        db.commit()
+        raise HTTPException(status_code=409, detail='Email này đã được sử dụng. Hãy đăng nhập hoặc dùng email khác.')
+    try:
+        user = User(
+            email=details['email'],
+            display_name=display_name,
+            password_hash=password_hash,
+            password_enabled=True,
+            role='learner',
+        )
+        db.add(user)
+        row.consumed = True
+        db.commit()
+        db.refresh(user)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail='Email này đã được sử dụng. Hãy đăng nhập hoặc dùng email khác.') from exc
+
+    session, csrf_token = create_session(user.id, user.password_hash)
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=session,
+        max_age=60 * 60 * 8,
+        httponly=True,
+        secure=os.environ.get('AUTH_COOKIE_SECURE', 'false').lower() == 'true',
+        samesite='lax',
+        path='/',
+    )
+    response.delete_cookie(codes.COOKIE, path=codes.COOKIE_PATH)
+    return AuthSessionOut(user=user, csrf_token=csrf_token)
 
 
 @router.post('/login', response_model=AuthSessionOut)
