@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiRequest, useAdminResource } from '../../services/adminApi';
 import { Icon } from '../ui/Icon';
 
@@ -41,27 +41,29 @@ export function GoogleSuccess() {
 }
 
 export function GoogleError() {
-  const [errorParam, setErrorParam] = useState(() => {
-    return new URLSearchParams(window.location.search).get('google_error');
-  });
+  const [params] = useState(() => new URLSearchParams(window.location.search));
+  const [visible, setVisible] = useState(() => params.has('google_error'));
+  const errorParam = params.get('google_error');
 
-  if (!errorParam) return null;
-
-  function dismiss() {
-    setErrorParam(null);
+  useEffect(() => {
+    if (!errorParam) return;
     const url = new URL(window.location.href);
+    if (url.searchParams.get('google_error') !== errorParam) return;
     url.searchParams.delete('google_error');
     url.searchParams.delete('retry_after');
-    window.history.replaceState({}, '', url.pathname + (url.search ? url.search : '') + url.hash);
-  }
+    window.history.replaceState(window.history.state, '', url);
+  }, [errorParam]);
 
-  const retryValue = Number(new URLSearchParams(window.location.search).get('retry_after'));
+  if (!visible || !errorParam) return null;
+
+  const retryValue = Number(params.get('retry_after'));
   const waitMinutes = Number.isFinite(retryValue) && retryValue > 0 ? Math.ceil(Math.min(retryValue, 3600) / 60) : null;
   const messages: Record<string, string> = {
     conflict: 'Tài khoản Google hoặc email này đang thuộc một tài khoản khác. Hãy chọn đúng tài khoản Google cần liên kết.',
-    invalid: 'Phiên đăng nhập Google đã hết hạn hoặc không hợp lệ. Vui lòng bắt đầu lại.',
+    invalid: 'Yêu cầu đăng nhập Google từ lần thử này đã hết hiệu lực. Nếu bạn đã vào được tài khoản, có thể đóng thông báo.',
+    cancelled: 'Bạn đã hủy yêu cầu đăng nhập Google. Bạn có thể thử lại.',
     rate_limited: `Tài khoản hoặc email đã đạt giới hạn 5 yêu cầu mã trong một giờ. ${waitMinutes ? `Vui lòng thử lại sau khoảng ${waitMinutes} phút.` : 'Vui lòng chờ trước khi yêu cầu mã mới.'}`,
-    session_expired: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại trước khi liên kết Google.',
+    session_expired: 'Phiên xác thực dùng để liên kết Google không còn hiệu lực. Hãy bắt đầu liên kết lại từ trang tài khoản.',
     email_unavailable: 'Đã xác minh Google nhưng chưa gửi được mã email. Vui lòng kiểm tra cấu hình SMTP hoặc thử lại sau.',
   };
   const message = messages[errorParam] || 'Đăng nhập Google không thành công hoặc đã bị hủy. Vui lòng thử lại.';
@@ -72,7 +74,7 @@ export function GoogleError() {
         <Icon name="error" className="text-[20px] shrink-0 mt-0.5" />
         <span className="text-body-sm">{message}</span>
       </div>
-      <button type="button" onClick={dismiss} className="rounded-lg p-1 text-error/70 hover:bg-error-container hover:text-error shrink-0 transition-colors" aria-label="Đóng thông báo lỗi">
+      <button type="button" onClick={() => setVisible(false)} className="rounded-lg p-1 text-error/70 hover:bg-error-container hover:text-error shrink-0 transition-colors" aria-label="Đóng thông báo lỗi">
         <Icon name="close" className="text-[18px]" />
       </button>
     </div>

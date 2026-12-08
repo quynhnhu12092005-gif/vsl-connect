@@ -245,17 +245,23 @@ def callback(request: Request, db: Db, state: str = '', code: str = '', error: s
     admin_origin = is_admin_host(request)
     destination = '/' if admin_origin else ('/admin' if purpose == 'admin' else '/dang-nhap')
 
-    def finish(error_code: str | None = None, pending: bool = False, retry_after: str | None = None):
+    def finish(error_code: str | None = None, pending: bool = False, retry_after: str | None = None, *, clear_state: bool = True):
         query = f'?google_error={error_code}' if error_code else '?google_pending=1' if pending else '?google_success=1'
         if retry_after and retry_after.isdigit():
             query += f'&retry_after={retry_after}'
         result = RedirectResponse(destination + query, status_code=303)
-        result.delete_cookie(STATE_COOKIE, path='/api/v1/auth/google')
+        if clear_state:
+            result.delete_cookie(STATE_COOKIE, path='/api/v1/auth/google')
         result.headers['Cache-Control'] = 'no-store'
         result.headers['Referrer-Policy'] = 'no-referrer'
         return result
 
-    if not payload or not state or not hmac.compare_digest(str(payload.get('state', '')), state) or not code or error:
+    if not payload or not state or not hmac.compare_digest(str(payload.get('state', '')), state):
+        # A callback from an older tab must not consume a newer attempt's cookie.
+        return finish('invalid', clear_state=False)
+    if error:
+        return finish('cancelled' if error == 'access_denied' else 'failed')
+    if not code:
         return finish('invalid')
     if purpose not in ('admin', 'login', 'link') or bool(payload.get('admin_origin', False)) != admin_origin:
         return finish('invalid')

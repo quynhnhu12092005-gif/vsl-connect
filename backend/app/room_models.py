@@ -14,6 +14,8 @@ class CallRoom(Base):
     title: Mapped[str] = mapped_column(String(80))
     is_public: Mapped[bool] = mapped_column(Boolean)
     creator_id: Mapped[int | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
+    host_participant_id: Mapped[str | None] = mapped_column(String(36))
+    is_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
     created_at: Mapped[datetime] = mapped_column(DateTime)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
 
@@ -27,10 +29,17 @@ class RoomParticipant(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     camera_on: Mapped[bool] = mapped_column(Boolean, default=False)
     microphone_on: Mapped[bool] = mapped_column(Boolean, default=False)
+    microphone_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
     hand_raised: Mapped[bool] = mapped_column(Boolean, default=False)
     action_window: Mapped[datetime] = mapped_column(DateTime)
     action_count: Mapped[int] = mapped_column(Integer, default=0)
     __table_args__ = (UniqueConstraint('room_id', 'user_id', name='uq_room_participant_user'),)
+
+
+class RoomRemoval(Base):
+    __tablename__ = 'room_removals'
+    room_id: Mapped[str] = mapped_column(ForeignKey('call_rooms.id', ondelete='CASCADE'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True, index=True)
 
 
 class RoomSignal(Base):

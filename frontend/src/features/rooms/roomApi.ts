@@ -2,12 +2,13 @@ import { apiRequest, type AuthSession } from '../../services/adminApi';
 
 export type RoomSummary = {
   code: string; title: string; visibility: 'public' | 'private';
-  participant_count: number; max_participants: number; created_at: string;
+  participant_count: number; max_participants: number; created_at: string; is_locked: boolean;
 };
 export type Participant = {
   id: string; display_name: string; avatar_url: string | null; is_creator: boolean;
-  camera_on: boolean; microphone_on: boolean; hand_raised: boolean;
+  camera_on: boolean; microphone_on: boolean; hand_raised: boolean; is_host: boolean; microphone_locked: boolean;
 };
+export type ModerationAction = 'mute' | 'allow_microphone' | 'kick';
 export type SignalKind = 'offer' | 'answer' | 'ice' | 'restart';
 export type RoomSignal = { id: number; sender_id: string; kind: SignalKind; data: RTCSessionDescriptionInit | RTCIceCandidateInit };
 export type RoomState = {
@@ -28,6 +29,12 @@ export const syncRoom = (code: string, clientId: string, session: AuthSession, a
 export const sendRoomSignal = (code: string, clientId: string, session: AuthSession, recipientId: string, kind: SignalKind, data: object) =>
   apiRequest<{ accepted: boolean }>(`/rooms/${code}/signals`, { method: 'POST', csrfToken: session.csrf_token,
     body: { client_id: clientId, recipient_id: recipientId, kind, data } });
+export const setRoomLock = (code: string, clientId: string, session: AuthSession, locked: boolean) =>
+  apiRequest<{ locked: boolean }>(`/rooms/${code}/lock`, { method: 'POST', csrfToken: session.csrf_token,
+    body: { client_id: clientId, locked } });
+export const moderateRoom = (code: string, clientId: string, session: AuthSession, targetId: string, action: ModerationAction) =>
+  apiRequest<{ accepted: boolean }>(`/rooms/${code}/moderate`, { method: 'POST', csrfToken: session.csrf_token,
+    body: { client_id: clientId, target_id: targetId, action } });
 
 export function leaveRoom(code: string, clientId: string, session: AuthSession, beacon = false) {
   const body = JSON.stringify({ client_id: clientId, csrf_token: session.csrf_token });

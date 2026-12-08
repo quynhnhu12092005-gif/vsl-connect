@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth import CurrentUser
 from app.dependencies import Db
 from app.models import User
-from app.room_models import CallRoom, RoomEntryLimit, RoomParticipant, RoomSignal
+from app.room_models import CallRoom, RoomEntryLimit, RoomParticipant, RoomRemoval, RoomSignal
 
 router = APIRouter(prefix='/api/v1/rooms', tags=['call rooms'])
 MAX_MEMBERS = 6
@@ -118,6 +118,15 @@ class LeaveInput(ParticipantInput):
     csrf_token: str = Field(default='', max_length=200)
 
 
+class RoomLockInput(ParticipantInput):
+    locked: bool
+
+
+class ModerationInput(ParticipantInput):
+    target_id: UUID
+    action: Literal['mute', 'allow_microphone', 'kick']
+
+
 def expire_rooms(db, now):
     db.execute(delete(CallRoom).where(CallRoom.expires_at <= now))
 
@@ -155,23 +164,48 @@ def lock_room(db, code, now):
         db.delete(room)
         db.commit()
         raise HTTPException(410, 'Phòng đã kết thúc vì không còn người tham gia.')
+    ensure_host(db, room)
     db.execute(delete(RoomSignal).where(
         RoomSignal.room_id == room.id, RoomSignal.created_at <= now - timedelta(seconds=SIGNAL_SECONDS),
     ))
     return room
 
 
+def ensure_host(db, room):
+    if room.host_participant_id and db.get(RoomParticipant, room.host_participant_id):
+        return
+    candidates = select(RoomParticipant).where(RoomParticipant.room_id == room.id)
+    ordered = candidates.order_by(RoomParticipant.joined_at, RoomParticipant.id)
+    host = None
+    if not room.host_participant_id and room.creator_id is not None:
+        host = db.scalar(candidates.where(RoomParticipant.user_id == room.creator_id))
+    if host is None:
+        host = db.scalar(ordered.limit(1))
+    room.host_participant_id = host.id if host else None
+    if host and host.microphone_locked:
+        host.microphone_locked = False
+
+
 def member_for(db, room, user, client_id):
+    if db.get(RoomRemoval, (room.id, user.id)):
+        raise HTTPException(403, 'Trưởng phòng đã mời bạn ra. Bạn không thể vào lại phòng này.')
     member = db.get(RoomParticipant, str(client_id))
     if not member or member.room_id != room.id or member.user_id != user.id:
         raise HTTPException(403, 'Bạn chưa tham gia phòng hoặc phiên tham gia đã hết hạn.')
     return member
 
 
+def require_host(db, room, user, client_id):
+    member = member_for(db, room, user, client_id)
+    if member.id != room.host_participant_id:
+        raise HTTPException(403, 'Chỉ trưởng phòng mới có thể quản lý phòng.')
+    return member
+
+
 def room_summary(room, count):
     return {'code': room.code, 'title': room.title,
             'visibility': 'public' if room.is_public else 'private',
-            'participant_count': count, 'max_participants': MAX_MEMBERS,
+            'participant_count': count, 'max_participants': MAX_MEMBERS, 'is_locked': room.is_locked,
             'created_at': room.created_at.isoformat() + 'Z'}
 
 
@@ -186,6 +220,7 @@ def state_for(db, room, client_id, after=0):
         'lease_seconds': LEASE_SECONDS, 'poll_interval_ms': 1800,
         'participants': [{'id': member.id, 'display_name': user.display_name,
             'avatar_url': user.avatar_url, 'is_creator': user.id == room.creator_id,
+            'is_host': member.id == room.host_participant_id, 'microphone_locked': member.microphone_locked,
             'camera_on': member.camera_on, 'microphone_on': member.microphone_on,
             'hand_raised': member.hand_raised} for member, user in rows],
         'signals': [{'id': signal.id, 'sender_id': signal.sender_id, 'kind': signal.kind,
@@ -303,6 +338,7 @@ def create_room(payload: CreateInput, db: Db, user: RoomWriter, response: Respon
         joined_at=now, expires_at=expiry, camera_on=False, microphone_on=False,
         hand_raised=False, action_window=now, action_count=0))
     db.flush()
+    room.host_participant_id = client_id
     result = state_for(db, room, client_id)
     db.commit()
     response.headers['Cache-Control'] = 'no-store'
@@ -314,11 +350,15 @@ def join_room(payload: JoinInput, db: Db, user: RoomWriter, response: Response):
     now = utcnow()
     limit_entry(db, user.id, now)
     room = lock_room(db, payload.code, now)
+    if db.get(RoomRemoval, (room.id, user.id)):
+        raise HTTPException(403, 'Trưởng phòng đã mời bạn ra. Bạn không thể vào lại phòng này.')
     client_id = str(payload.client_id)
     existing = db.get(RoomParticipant, client_id)
     if existing:
         member_for(db, room, user, client_id)
     else:
+        if room.is_locked:
+            raise HTTPException(409, 'Trưởng phòng đã khóa phòng. Hãy thử lại khi phòng được mở.')
         duplicate = db.scalar(select(RoomParticipant.id).where(
             RoomParticipant.room_id == room.id, RoomParticipant.user_id == user.id,
         ))
@@ -346,13 +386,39 @@ def sync_room(code: str, payload: SyncInput, db: Db, user: RoomWriter, response:
     room = lock_room(db, code, now)
     member = member_for(db, room, user, payload.client_id)
     member.expires_at = now + timedelta(seconds=LEASE_SECONDS)
-    member.camera_on, member.microphone_on, member.hand_raised = payload.camera_on, payload.microphone_on, payload.hand_raised
+    member.camera_on, member.microphone_on, member.hand_raised = payload.camera_on, payload.microphone_on and not member.microphone_locked, payload.hand_raised
     room.expires_at = member.expires_at
     db.flush()
     result = state_for(db, room, member.id, payload.after)
     db.commit()
     response.headers['Cache-Control'] = 'no-store'
     return result
+
+
+@router.post('/{code}/lock')
+def set_room_lock(code: str, payload: RoomLockInput, db: Db, user: RoomWriter):
+    room = lock_room(db, code, utcnow())
+    require_host(db, room, user, payload.client_id)
+    room.is_locked = payload.locked
+    db.commit()
+    return {'locked': payload.locked}
+
+
+@router.post('/{code}/moderate')
+def moderate_room(code: str, payload: ModerationInput, db: Db, user: RoomWriter):
+    room = lock_room(db, code, utcnow())
+    host = require_host(db, room, user, payload.client_id)
+    target = db.get(RoomParticipant, str(payload.target_id))
+    if not target or target.room_id != room.id or target.id == host.id:
+        raise HTTPException(404, 'Không tìm thấy thành viên có thể quản lý trong phòng.')
+    if payload.action == 'kick':
+        db.add(RoomRemoval(room_id=room.id, user_id=target.user_id))
+        db.delete(target)
+    else:
+        target.microphone_locked = payload.action == 'mute'
+        target.microphone_on = False
+    db.commit()
+    return {'accepted': True}
 
 
 @router.post('/{code}/signals', status_code=202)
@@ -399,5 +465,6 @@ def leave_room(code: str, payload: LeaveInput, request: Request, db: Db, user: C
         db.delete(room)
     else:
         room.expires_at = remaining_expiry
+        ensure_host(db, room)
     db.commit()
     return {'closed': closed}

@@ -103,9 +103,10 @@ export function RoomsHub() {
       {loadingRooms && !rooms.length ? <p className="rooms-note" role="status">Đang tìm phòng…</p> : !rooms.length ?
         !listError && <div className="rooms-empty"><Icon name="meeting_room" /><h4>Chưa có phòng công khai</h4><p>Hãy tạo phòng đầu tiên hoặc tham gia bằng lời mời của bạn bè.</p></div> :
         <div className="rooms-list">{rooms.map(room => <article className="rooms-public-card" key={room.code}>
-          <span className="rooms-public-badge"><span className="rooms-live-dot" /> Đang mở</span><h4>{room.title}</h4>
+          <span className="rooms-public-badge">{room.is_locked ? <><Icon name="lock" /> Đã khóa</> : <><span className="rooms-live-dot" /> Đang mở</>}</span><h4>{room.title}</h4>
           <p><Icon name="groups" />{room.participant_count}/{room.max_participants} người tham gia</p>
-          {room.participant_count >= room.max_participants ? <span className="rooms-full">Phòng đã đủ người</span> : <Link className="rooms-button secondary" to={roomPath(room.code)}>Tham gia <Icon name="arrow_forward" /></Link>}
+          {room.is_locked ? <span className="rooms-full">Tạm ngừng nhận thành viên</span> :
+            room.participant_count >= room.max_participants ? <span className="rooms-full">Phòng đã đủ người</span> : <Link className="rooms-button secondary" to={roomPath(room.code)}>Tham gia <Icon name="arrow_forward" /></Link>}
         </article>)}</div>}
     </>}
   </section>;

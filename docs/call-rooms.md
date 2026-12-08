@@ -6,7 +6,11 @@ Mở **Phòng gọi video** trên thanh menu chính (`/phong-goi-video`) sau khi
 
 Người tạo vào phòng với camera/micro tắt. Người nhận lời mời chọn thiết bị trước khi vào. Có thể bật/tắt camera, micro, giơ tay, ghim video, xem toàn màn hình và kết nối lại. Khi tắt thiết bị hoặc rời phòng, ứng dụng dừng track camera/micro.
 
-Người tạo rời đi không kết thúc cuộc gọi của những người còn lại. Người cuối nhấn **Rời phòng** sẽ xóa phòng, thành viên và tín hiệu kết nối. Khi đóng tab, ứng dụng gửi yêu cầu rời bằng beacon. Nếu máy tắt đột ngột hoặc mạng mất hẳn, phiên hết hạn sau 90 giây; phòng không còn khả dụng và bản ghi được dọn khi có yêu cầu phòng tiếp theo. Không có tác vụ nền thường trực trên Vercel. Tab bị hệ điều hành ngừng chạy quá lâu có thể cần tham gia lại.
+Nhấn **Thu nhỏ video** khi một thành viên đang phát video để mở cửa sổ Picture-in-Picture. Phòng ưu tiên video đã ghim, sau đó chọn một video đang phát. Khi thiết bị và trình duyệt hỗ trợ, cửa sổ nổi có thể tiếp tục hiển thị khi chuyển ứng dụng. Trình duyệt cũng có thể tự mở cửa sổ khi chuyển tab nếu đã cấp quyền tự động. Cửa sổ hiển thị một video. Quay lại phòng để xem phụ đề và dùng các điều khiển cuộc gọi.
+
+Người tạo là **trưởng phòng**. Trong mục **Trong phòng**, trưởng phòng có thể khóa người mới vào, tắt và khóa micro của từng thành viên, cho phép họ tự bật lại micro hoặc mời họ ra. Người bị mời ra không thể dùng lại mã hay link để vào cùng phòng bằng tài khoản đó. Các thao tác đến thành viên qua lượt đồng bộ kế tiếp.
+
+Khi trưởng phòng rời hoặc hết phiên, quyền chuyển cho thành viên đã vào sớm nhất còn trong phòng. Người cuối nhấn **Rời phòng** sẽ xóa phòng, thành viên và tín hiệu kết nối. Khi đóng tab, ứng dụng gửi yêu cầu rời bằng beacon. Nếu máy tắt đột ngột hoặc mạng mất hẳn, phiên hết hạn sau 90 giây; phòng không còn khả dụng và bản ghi được dọn khi có yêu cầu phòng tiếp theo. Không có tác vụ nền thường trực trên Vercel. Tab bị hệ điều hành ngừng chạy quá lâu có thể cần tham gia lại.
 
 ## Kiến trúc và giới hạn
 
@@ -59,7 +63,7 @@ CLOUDFLARE_TURN_API_TOKEN=
 ## Đưa thay đổi lên môi trường thật
 
 1. Sao lưu database trước migration. Kiểm tra `.env` local trỏ đúng database định dùng; không chạy seed/demo lên dữ liệu thật.
-2. Migration mới là `g15d_call_rooms`, chỉ thêm 4 bảng phòng. Chạy migration bằng image backend **đã build từ code mới**:
+2. Chạy tới revision `l26d_room_moderation` trước khi triển khai bản có quyền trưởng phòng. Migration thêm các cột điều hành và bảng lưu tài khoản đã bị mời ra theo từng phòng. Chạy migration bằng image backend **đã build từ code mới**:
 
 ```powershell
 docker compose build backend

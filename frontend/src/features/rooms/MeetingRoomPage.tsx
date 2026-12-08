@@ -4,7 +4,9 @@ import { Icon } from '../../components/ui/Icon';
 import { RoomCall, type PeerView } from './RoomCall';
 import { RoomCaptions, type CaptionLine } from './RoomCaptions';
 import type { RoomCaption } from './captions';
-import { ROOMS_PATH, readRoomCode, rememberRoomReturn, roomClientId, roomInvite, type MediaFlags, type Participant, type RoomState } from './roomApi';
+import { closeRoomPip, inRoomPip, openRoomPip, roomPipEvents, roomPipVideo } from './roomPictureInPicture';
+import { ROOMS_PATH, moderateRoom, readRoomCode, rememberRoomReturn, roomClientId, roomInvite, setRoomLock,
+  type MediaFlags, type ModerationAction, type Participant, type RoomState } from './roomApi';
 import { useRoomSession } from './useRoomSession';
 import './rooms.css';
 
@@ -24,12 +26,20 @@ function VideoTile({ participant, stream, status, own, pinned, onPin, ownVideo }
     if (!element) return;
     element.srcObject = stream ?? null;
     if (stream) void element.play().then(() => setBlocked(false)).catch(() => setBlocked(true));
-    return () => { element.srcObject = null; };
+    return () => {
+      void closeRoomPip(element).catch(() => undefined);
+      element.srcObject = null;
+    };
   }, [stream, video]);
+  useEffect(() => {
+    if (!participant.camera_on && video.current) void closeRoomPip(video.current).catch(() => undefined);
+  }, [participant.camera_on, video]);
   const connected = own || status === 'connected';
   const connectionLabel = own ? 'Bạn' : status === 'failed' ? 'Chưa kết nối được' : status === 'disconnected' ? 'Kết nối gián đoạn' : connected ? 'Đã kết nối' : 'Đang kết nối…';
   return <article ref={tile} className={`room-video-tile${pinned ? ' pinned' : ''}${participant.hand_raised ? ' raised' : ''}`} aria-label={`${participant.display_name}${own ? ' (Bạn)' : ''}`}>
-    <video ref={video} autoPlay playsInline muted={own} className={`${own ? 'mirror ' : ''}${!participant.camera_on ? 'camera-hidden' : ''}`} aria-label={`Video của ${participant.display_name}`} />
+    <video ref={video} autoPlay playsInline muted={own || participant.microphone_locked}
+      data-room-pip={!own && participant.camera_on ? '' : undefined} disablePictureInPicture={own || !participant.camera_on}
+      className={`${own ? 'mirror ' : ''}${!participant.camera_on ? 'camera-hidden' : ''}`} aria-label={`Video của ${participant.display_name}`} />
     {!participant.camera_on && <div className="room-video-placeholder">
       {participant.avatar_url ? <img src={participant.avatar_url} alt="" /> : <span>{participant.display_name.trim().charAt(0).toUpperCase()}</span>}
       <p>{own ? 'Camera của bạn đang tắt' : 'Camera đang tắt'}</p>
@@ -60,16 +70,21 @@ export function MeetingRoomPage() {
   const [microphone, setMicrophone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [moderationBusy, setModerationBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
   const [pinned, setPinned] = useState<string | null>(null);
   const [copied, setCopied] = useState('');
+  const [pipActive, setPipActive] = useState(false);
+  const [pipBusy, setPipBusy] = useState(false);
   const [speechCaptions, setSpeechCaptions] = useState(false);
   const [signCaptions, setSignCaptions] = useState(false);
   const [captions, setCaptions] = useState<CaptionLine[]>([]);
   const captionId = useRef(0);
   const ownVideo = useRef<HTMLVideoElement>(null);
+  const stage = useRef<HTMLElement>(null);
+  const pipVideo = useRef<HTMLVideoElement | null>(null);
   const controller = useRef<RoomCall | null>(null);
   const alive = useRef(false);
   const joining = useRef(false);
@@ -168,6 +183,71 @@ export function MeetingRoomPage() {
     if (!loading && !session) controller.current?.close('Vui lòng đăng nhập lại để tham gia phòng.');
   }, [loading, session?.user.id]);
 
+  const inCall = snapshot !== null;
+  useEffect(() => {
+    if (!inCall) return;
+    const element = stage.current;
+    function unwatchActiveVideo() {
+      roomPipEvents.forEach(event => pipVideo.current?.removeEventListener(event, updatePip));
+    }
+    function updatePip(event: Event) {
+      const video = event.target;
+      if (!(video instanceof HTMLVideoElement)) return;
+      if (inRoomPip(video) && pipVideo.current !== video) {
+        unwatchActiveVideo();
+        pipVideo.current = video;
+        roomPipEvents.forEach(name => video.addEventListener(name, updatePip));
+        setPipActive(true);
+      } else if (!inRoomPip(video) && pipVideo.current === video) {
+        unwatchActiveVideo();
+        pipVideo.current = null;
+        setPipActive(false);
+      }
+    }
+    roomPipEvents.forEach(event => element?.addEventListener(event, updatePip, true));
+    let mediaSession: MediaSession | undefined;
+    try {
+      mediaSession = navigator.mediaSession;
+      mediaSession?.setActionHandler('enterpictureinpicture' as MediaSessionAction, () => {
+        const video = roomPipVideo(stage.current);
+        if (video && !pipVideo.current) void openRoomPip(video).catch(() => undefined);
+      });
+    } catch {
+      // Browsers can support the manual button without supporting automatic PiP.
+      mediaSession = undefined;
+    }
+    return () => {
+      roomPipEvents.forEach(event => element?.removeEventListener(event, updatePip, true));
+      mediaSession?.setActionHandler('enterpictureinpicture' as MediaSessionAction, null);
+      unwatchActiveVideo();
+      if (pipVideo.current) void closeRoomPip(pipVideo.current).catch(() => undefined);
+      pipVideo.current = null;
+      setPipActive(false);
+    };
+  }, [inCall, code]);
+
+  async function togglePip() {
+    const call = controller.current;
+    const activeVideo = pipVideo.current;
+    const video = activeVideo ?? roomPipVideo(stage.current);
+    if (!call || pipBusy) return;
+    if (!video) {
+      setNotice('Cần có video của một thành viên đang phát để mở cửa sổ nổi.');
+      return;
+    }
+    setPipBusy(true);
+    setNotice('');
+    try {
+      if (activeVideo) await closeRoomPip(activeVideo);
+      else await openRoomPip(video);
+      if (controller.current !== call || !video.isConnected) await closeRoomPip(video);
+    } catch {
+      if (controller.current === call) setNotice('Không mở được cửa sổ nổi. Hãy kiểm tra trình duyệt có hỗ trợ chế độ này cho video cuộc gọi.');
+    } finally {
+      if (alive.current) setPipBusy(false);
+    }
+  }
+
   async function toggle(kind: 'video' | 'audio') {
     if (!controller.current || mediaBusy) return;
     setMediaBusy(true); setNotice('');
@@ -182,6 +262,27 @@ export function MeetingRoomPage() {
     catch { setCopied('Hãy chọn và sao chép link trong ô bên dưới.'); }
   }
 
+  async function manageRoom(change: boolean | { member: Participant; action: ModerationAction }) {
+    const call = controller.current;
+    if (!call || !session || moderationBusy) return;
+    if (typeof change !== 'boolean' && change.action === 'kick'
+      && !window.confirm(`Mời ${change.member.display_name} ra khỏi phòng? Họ sẽ không thể vào lại phòng này.`)) return;
+    setModerationBusy(true);
+    setNotice('');
+    try {
+      if (typeof change === 'boolean') {
+        await setRoomLock(call.code, call.clientId, session, change);
+      } else {
+        await moderateRoom(call.code, call.clientId, session, change.member.id, change.action);
+      }
+    } catch (failure) {
+      if (controller.current === call) setNotice(failure instanceof Error ? failure.message : 'Không thể cập nhật phòng. Hãy thử lại.');
+    } finally {
+      if (controller.current === call) call.wake();
+      if (alive.current) setModerationBusy(false);
+    }
+  }
+
   function leave() {
     controller.current?.close();
     navigate(ROOMS_PATH);
@@ -190,14 +291,20 @@ export function MeetingRoomPage() {
   if (!code) return <div className="room-page"><div className="rooms-empty"><Icon name="link_off" /><h1>Link phòng không hợp lệ</h1><p>Kiểm tra lại lời mời hoặc nhập mã tại danh sách phòng.</p><Link className="rooms-button primary" to={ROOMS_PATH}>Về danh sách phòng</Link></div></div>;
 
   const participants = snapshot?.participants ?? [];
+  const self = participants.find(member => member.id === snapshot?.self_id);
   const captionAudio = flags.microphone_on ? localStream?.getAudioTracks()[0] : undefined;
   const captionVideo = flags.camera_on ? localStream?.getVideoTracks()[0] : undefined;
   const visiblePinned = participants.some(member => member.id === pinned) ? pinned : null;
   return <div className="room-page">
     <header className="room-page-heading"><div><Link to={ROOMS_PATH} className="room-back"><Icon name="arrow_back" /> Danh sách phòng</Link>
       <h1>{snapshot?.room.title ?? 'Cùng nhau kết nối'}</h1>
-      <p>{snapshot ? <><span className="rooms-live-dot" /> {participants.length}/6 người · {snapshot.room.visibility === 'private' ? 'Phòng riêng tư' : 'Phòng công khai'}</> : 'Tham gia cuộc gọi và giao tiếp bằng ký hiệu cùng bạn bè.'}</p></div>
-      <button className="rooms-button secondary" onClick={copyInvite}><Icon name="link" /> Sao chép link mời</button></header>
+      <p>{snapshot ? <><span className="rooms-live-dot" /> {participants.length}/6 người · {snapshot.room.visibility === 'private' ? 'Phòng riêng tư' : 'Phòng công khai'}{snapshot.room.is_locked && ' · Đã khóa tham gia'}</> : 'Tham gia cuộc gọi và giao tiếp bằng ký hiệu cùng bạn bè.'}</p></div>
+      <div className="room-heading-actions">
+        {inCall && <button type="button" className="rooms-button secondary" disabled={pipBusy} onClick={() => void togglePip()}>
+          <Icon name="picture_in_picture_alt" />{pipActive ? 'Đóng cửa sổ nổi' : 'Thu nhỏ video'}
+        </button>}
+        <button className="rooms-button secondary" onClick={copyInvite}><Icon name="link" /> Sao chép link mời</button>
+      </div></header>
     {copied && <p className="rooms-note" role="status">{copied}</p>}
     {error && <div className="rooms-alert" role="alert"><Icon name="error_outline" />{error}</div>}
     {notice && <div className="rooms-alert notice" role="status"><Icon name="info" />{notice}</div>}
@@ -212,7 +319,7 @@ export function MeetingRoomPage() {
         <Link className="room-back" to={ROOMS_PATH}>Quay lại danh sách phòng</Link>
       </div> : <>
       {reconnecting && <div className="rooms-alert notice" role="status"><Icon name="sync" />Kết nối đang gián đoạn. Đang tự kết nối lại; bạn không cần rời phòng.</div>}
-      <div className="room-call-layout"><div className="room-video-column"><section aria-label="Video thành viên" className={`room-stage${visiblePinned ? ' has-pinned' : ''}${participants.length === 1 ? ' solo' : ''}`}>
+      <div className="room-call-layout"><div className="room-video-column"><section ref={stage} aria-label="Video thành viên" className={`room-stage${visiblePinned ? ' has-pinned' : ''}${participants.length === 1 ? ' solo' : ''}`}>
         {participants.map(member => {
           const own = member.id === snapshot.self_id;
           const remote = peers.find(peer => peer.id === member.id);
@@ -230,14 +337,32 @@ export function MeetingRoomPage() {
         onCaption={shareCaption} />
       </div>
       <aside className="room-sidebar" aria-label="Thông tin phòng"><section><h2><Icon name="groups" /> Trong phòng <span>{participants.length}/6</span></h2>
-        <ul>{participants.map(member => <li key={member.id}><button onClick={() => setPinned(previous => previous === member.id ? null : member.id)} aria-label={`Ghim video ${member.display_name}`}><span className="room-member-avatar">{member.display_name.trim().charAt(0).toUpperCase()}</span><span>{member.display_name}<small>{member.id === snapshot.self_id ? 'Bạn' : member.is_creator ? 'Người tạo phòng' : 'Thành viên'}</small></span>{(member.id === snapshot.self_id ? flags.hand_raised : member.hand_raised) && <Icon name="front_hand" className="room-hand-icon" />}</button></li>)}</ul>
+        {self?.is_host && <button type="button" className="rooms-button secondary room-lock-button" disabled={moderationBusy} onClick={() => void manageRoom(!snapshot.room.is_locked)}>
+          <Icon name={snapshot.room.is_locked ? 'lock_open' : 'lock'} />{snapshot.room.is_locked ? 'Mở khóa tham gia' : 'Khóa người mới tham gia'}
+        </button>}
+        <ul>{participants.map(member => <li key={member.id}>
+          <button type="button" className="room-member-pin" onClick={() => setPinned(previous => previous === member.id ? null : member.id)} aria-label={`Ghim video ${member.display_name}`} aria-pressed={pinned === member.id}>
+            <span className="room-member-avatar">{member.display_name.trim().charAt(0).toUpperCase()}</span>
+            <span>{member.display_name}<small>{member.id === snapshot.self_id && 'Bạn · '}{member.is_host ? 'Trưởng phòng' : 'Thành viên'}{member.microphone_locked && ' · Micro đã khóa'}</small></span>
+            {(member.id === snapshot.self_id ? flags.hand_raised : member.hand_raised) && <Icon name="front_hand" className="room-hand-icon" />}
+          </button>
+          {self?.is_host && member.id !== snapshot.self_id && <div className="room-member-actions">
+            <button type="button" className="rooms-button secondary" disabled={moderationBusy}
+              aria-label={`${member.microphone_locked ? 'Cho phép bật micro cho' : 'Tắt và khóa micro của'} ${member.display_name}`}
+              onClick={() => void manageRoom({ member, action: member.microphone_locked ? 'allow_microphone' : 'mute' })}>
+              <Icon name={member.microphone_locked ? 'lock_open' : 'mic_off'} />{member.microphone_locked ? 'Cho phép bật mic' : 'Tắt và khóa mic'}
+            </button>
+            <button type="button" className="rooms-button secondary room-kick-button" disabled={moderationBusy} aria-label={`Mời ${member.display_name} ra khỏi phòng`}
+              onClick={() => void manageRoom({ member, action: 'kick' })}>Mời ra</button>
+          </div>}
+        </li>)}</ul>
       </section><section className="room-invite-panel"><h2><Icon name={snapshot.room.visibility === 'private' ? 'lock' : 'public'} /> Lời mời của bạn</h2><label>Mã phòng<span className="room-code">{code.slice(0, 5)}-{code.slice(5)}</span></label>
         <label>Link tham gia<input readOnly value={roomInvite(code)} onFocus={event => event.target.select()} /></label><button className="rooms-button secondary" onClick={copyInvite}><Icon name="content_copy" /> Sao chép link</button>
         <p>{snapshot.room.visibility === 'private' ? 'Phòng không xuất hiện trong danh sách công khai. Người có mã hoặc link có thể tham gia sau khi đăng nhập.' : 'Mọi người đã đăng nhập có thể tìm thấy phòng này.'}</p>
       </section></aside></div>
       <footer className="room-controls" aria-label="Điều khiển cuộc gọi">
         <div><button className={`room-control${flags.camera_on ? ' on' : ''}`} onClick={() => void toggle('video')} disabled={mediaBusy} aria-pressed={flags.camera_on}><Icon name={flags.camera_on ? 'videocam' : 'videocam_off'} /><span>{flags.camera_on ? 'Tắt camera' : 'Bật camera'}</span></button>
-          <button className={`room-control${flags.microphone_on ? ' on' : ''}`} onClick={() => void toggle('audio')} disabled={mediaBusy} aria-pressed={flags.microphone_on}><Icon name={flags.microphone_on ? 'mic' : 'mic_off'} /><span>{flags.microphone_on ? 'Tắt micro' : 'Bật micro'}</span></button>
+          <button className={`room-control${flags.microphone_on ? ' on' : ''}`} onClick={() => void toggle('audio')} disabled={mediaBusy || self?.microphone_locked} aria-pressed={flags.microphone_on}><Icon name={flags.microphone_on ? 'mic' : 'mic_off'} /><span>{self?.microphone_locked ? 'Micro đã khóa' : flags.microphone_on ? 'Tắt micro' : 'Bật micro'}</span></button>
           <button className={`room-control${flags.hand_raised ? ' hand-on' : ''}`} onClick={() => controller.current?.raiseHand()} aria-pressed={flags.hand_raised}><Icon name="front_hand" /><span>{flags.hand_raised ? 'Hạ tay' : 'Giơ tay'}</span></button>
           <button className="room-control" onClick={() => controller.current?.reconnect()}><Icon name="sync" /><span>Kết nối lại</span></button></div>
         <button className="room-control room-leave" onClick={leave}><Icon name="call_end" /><span>Rời phòng</span></button>

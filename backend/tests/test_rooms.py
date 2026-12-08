@@ -10,7 +10,7 @@ from test_backend import client
 from app.db import get_engine
 from app.main import app
 from app.models import User
-from app.room_models import CallRoom, RoomParticipant, RoomSignal
+from app.room_models import CallRoom, RoomParticipant, RoomRemoval, RoomSignal
 from app.rooms import utcnow
 from app.security import hash_password
 
@@ -87,8 +87,11 @@ def test_private_join_signaling_isolation_and_cascade(client):
         assert client.post(f'/api/v1/rooms/{code}/leave', headers=owner_headers,
             json={'client_id': owner_id}).json()['closed'] is False
         # The owner leaving must not close a room while someone remains.
-        assert guest.post(f'/api/v1/rooms/{code}/sync', headers=guest_headers,
-            json={'client_id': guest_id}).status_code == 200
+        after_handoff = guest.post(f'/api/v1/rooms/{code}/sync', headers=guest_headers, json={'client_id': guest_id})
+        assert after_handoff.status_code == 200
+        assert after_handoff.json()['participants'][0]['is_host'] is True
+        assert guest.post(f'/api/v1/rooms/{code}/lock', headers=guest_headers,
+            json={'client_id': guest_id, 'locked': True}).status_code == 200
         assert guest.post(f'/api/v1/rooms/{code}/leave', json={
             'client_id': guest_id, 'csrf_token': guest_headers['X-CSRF-Token'],
         }).json()['closed'] is True
@@ -97,6 +100,53 @@ def test_private_join_signaling_isolation_and_cascade(client):
             assert db.scalar(select(func.count()).select_from(RoomSignal)) == 0
         assert guest.post('/api/v1/rooms/join', headers=guest_headers,
             json={'code': code, 'client_id': str(uuid4())}).status_code == 404
+
+
+def test_host_can_lock_mute_and_remove_members(client):
+    owner_headers = sign_in(client)
+    state, owner_id = create(client, owner_headers)
+    assert state['participants'][0]['is_host'] is True
+    path = f"/api/v1/rooms/{state['room']['code']}"
+    owner = {'client_id': owner_id}
+    lock = {**owner, 'locked': True}
+    guest = {'client_id': str(uuid4())}
+    join = {**guest, 'code': state['room']['code']}
+
+    with TestClient(app) as browser:
+        guest_headers = sign_in(browser, 'learner@example.com')
+        assert client.post(f'{path}/lock', json=lock).status_code == 403
+        assert client.post(f'{path}/lock', headers=owner_headers, json=lock).status_code == 200
+        assert browser.post('/api/v1/rooms/join', headers=guest_headers, json=join).status_code == 409
+        assert client.get('/api/v1/rooms').json()[0]['is_locked'] is True
+        assert client.post(f'{path}/lock', headers=owner_headers, json={**lock, 'locked': False}).status_code == 200
+        assert browser.post('/api/v1/rooms/join', headers=guest_headers, json=join).status_code == 200
+        assert browser.post(f'{path}/lock', headers=guest_headers, json={**guest, 'locked': True}).status_code == 403
+        assert browser.post(f'{path}/moderate', headers=guest_headers,
+            json={**guest, 'target_id': owner_id, 'action': 'kick'}).status_code == 403
+
+        target = {**owner, 'target_id': guest['client_id']}
+        sync = {**guest, 'microphone_on': True, 'camera_on': True}
+        assert browser.post(f'{path}/sync', headers=guest_headers, json=sync).json()['participants'][1]['microphone_on']
+        assert client.post(f'{path}/moderate', headers=owner_headers, json={**target, 'action': 'mute'}).status_code == 200
+        muted = browser.post(f'{path}/sync', headers=guest_headers, json=sync).json()['participants'][1]
+        assert muted['microphone_locked'] and not muted['microphone_on'] and muted['camera_on']
+        assert client.post(f'{path}/moderate', headers=owner_headers,
+            json={**target, 'action': 'allow_microphone'}).status_code == 200
+        allowed = browser.post(f'{path}/sync', headers=guest_headers,
+            json={**sync, 'microphone_on': False}).json()['participants'][1]
+        assert not allowed['microphone_locked'] and not allowed['microphone_on']
+        assert browser.post(f'{path}/sync', headers=guest_headers, json=sync).json()['participants'][1]['microphone_on']
+
+        assert client.post(f'{path}/moderate', headers=owner_headers, json={**target, 'action': 'kick'}).status_code == 200
+        kicked = browser.post(f'{path}/sync', headers=guest_headers, json=guest)
+        assert kicked.status_code == 403 and 'mời bạn ra' in kicked.json()['detail']
+        assert browser.post('/api/v1/rooms/join', headers=guest_headers,
+            json={**join, 'client_id': str(uuid4())}).status_code == 403
+        remaining = client.post(f'{path}/sync', headers=owner_headers, json=owner)
+        assert [member['id'] for member in remaining.json()['participants']] == [owner_id]
+        assert client.post(f'{path}/leave', headers=owner_headers, json=owner).json()['closed']
+        with Session(get_engine()) as db:
+            assert db.scalar(select(func.count()).select_from(RoomRemoval)) == 0
 
 
 def test_six_member_capacity_idempotence_and_duplicate_tabs(client):

@@ -358,16 +358,21 @@ def start_google(client, path='/api/v1/auth/google/start', headers=None):
 
 def test_google_new_user_and_state_validation(client, google_config, monkeypatch):
     monkeypatch.setattr('app.google_auth.verify_google_code', lambda code, verifier, nonce, admin_origin: {'sub': 'google-new', 'email': 'new-google@example.com', 'name': 'Google User'})
+    older_state = start_google(client)
     state = start_google(client)
-    invalid = client.get('/api/v1/auth/google/callback', params={'state': 'invalid', 'code': 'test-code'}, follow_redirects=False)
+    invalid = client.get('/api/v1/auth/google/callback', params={'state': older_state, 'code': 'old-code'}, follow_redirects=False)
     assert invalid.status_code == 303 and 'google_error=invalid' in invalid.headers['location']
+    assert not google_config
     assert client.get('/api/v1/auth/me').status_code == 401
-    state = start_google(client)
     response = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
     assert response.status_code == 303 and response.headers['location'] == '/dang-nhap?google_pending=1'
     assert client.get('/api/v1/auth/me').status_code == 401
     assert confirm_google(client, google_config).status_code == 200
     assert client.get('/api/v1/auth/me').json()['user']['role'] == 'learner'
+    replay = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
+    assert 'google_error=invalid' in replay.headers['location']
+    assert len(google_config) == 1
+    assert client.get('/api/v1/auth/me').status_code == 200
     assert client.get('/api/v1/admin/overview').status_code == 403
     assert start_google(client)
 

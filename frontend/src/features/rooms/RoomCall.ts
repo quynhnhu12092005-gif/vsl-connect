@@ -35,6 +35,8 @@ export class RoomCall {
   private iceServers: RTCIceServer[] = [];
   private sending: Promise<void> = Promise.resolve();
   private polling = false;
+  private microphoneLocked = false;
+  private microphoneLockedPeers = new Set<string>();
 
   constructor(readonly code: string, readonly clientId: string, private session: AuthSession, private events: CallEvents) {}
 
@@ -101,7 +103,7 @@ export class RoomCall {
   }
 
   async toggle(kind: 'video' | 'audio') {
-    if (this.closed) return;
+    if (this.closed || (kind === 'audio' && this.microphoneLocked)) return;
     const previous = this.localStream.getTracks().filter(track => track.kind === kind);
     if (previous.length) {
       previous.forEach(track => { this.localStream.removeTrack(track); track.stop(); });
@@ -111,12 +113,15 @@ export class RoomCall {
     } else {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Không truy cập được camera/micro. Hãy kiểm tra quyền trình duyệt.');
       const stream = await requestRoomDevice(kind);
-      if (this.closed) { stream.getTracks().forEach(track => track.stop()); return; }
+      if (this.closed || (kind === 'audio' && this.microphoneLocked)) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       for (const track of stream.getTracks()) {
         this.attachLocalTrack(track);
-        await Promise.all([...this.peers.values()].map(peer =>
-          (kind === 'video' ? peer.video : peer.audio)?.replaceTrack(track).catch(() => undefined)));
       }
+      await Promise.all([...this.peers.values()].map(peer =>
+        (kind === 'video' ? peer.video : peer.audio)?.replaceTrack(stream.getTracks()[0] ?? null).catch(() => undefined)));
     }
     this.publishLocal();
     this.wake();
@@ -133,6 +138,7 @@ export class RoomCall {
   }
 
   sendCaption(caption: RoomCaption) {
+    if (caption.source === 'speech' && this.microphoneLocked) return;
     const message = JSON.stringify(caption);
     for (const peer of this.peers.values()) {
       const channel = peer.captions;
@@ -152,7 +158,8 @@ export class RoomCall {
       if (this.closed || this.peers.get(peer.id) !== peer) return;
       const now = performance.now();
       const caption = readCaption(event.data);
-      if (!caption || now - lastReceived[caption.source] < 150) return;
+      if (!caption || (caption.source === 'speech' && this.microphoneLockedPeers.has(peer.id))
+        || now - lastReceived[caption.source] < 150) return;
       lastReceived[caption.source] = now;
       this.events.caption(peer.id, caption);
     };
@@ -267,6 +274,20 @@ export class RoomCall {
 
   private async applySnapshot(state: RoomState) {
     if (this.closed) return;
+    this.microphoneLockedPeers = new Set(state.participants.filter(member => member.microphone_locked).map(member => member.id));
+    const wasLocked = this.microphoneLocked;
+    this.microphoneLocked = this.microphoneLockedPeers.has(this.clientId);
+    if (this.microphoneLocked && !wasLocked) {
+      for (const track of this.localStream.getAudioTracks()) {
+        this.localStream.removeTrack(track);
+        track.stop();
+      }
+      for (const peer of this.peers.values()) void peer.audio?.replaceTrack(null).catch(() => undefined);
+      this.publishLocal();
+      this.events.notice('Trưởng phòng đã tắt và khóa micro của bạn.');
+    } else if (wasLocked && !this.microphoneLocked) {
+      this.events.notice('Trưởng phòng đã cho phép bạn tự bật lại micro.');
+    }
     const members = new Set(state.participants.map(member => member.id));
     for (const [id, peer] of this.peers) {
       if (!members.has(id)) { peer.pc.close(); this.peers.delete(id); }
@@ -306,7 +327,7 @@ export class RoomCall {
     } catch (error) {
       if (this.closed) return;
       if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) {
-        this.close(error.status === 401 ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.' : 'Phòng đã kết thúc hoặc phiên tham gia không còn hiệu lực.');
+        this.close(error.message);
         return;
       }
       this.events.network(true);
