@@ -1,7 +1,7 @@
 import { ApiError, type AuthSession } from '../../services/adminApi';
 import { requestRoomDevice, startRoomDevices } from './roomMedia';
 import { CAPTION_CHANNEL, readCaption, type RoomCaption } from './captions';
-import { joinRoom, leaveRoom, roomIce, sendRoomSignal, syncRoom,
+import { leaveRoom, roomIce, sendRoomSignal, syncRoom,
   type MediaFlags, type Participant, type RoomSignal, type RoomState, type SignalKind } from './roomApi';
 
 export type PeerView = { id: string; stream: MediaStream; status: RTCPeerConnectionState };
@@ -40,29 +40,36 @@ export class RoomCall {
 
   constructor(readonly code: string, readonly clientId: string, private session: AuthSession, private events: CallEvents) {}
 
-  async start(camera: boolean, microphone: boolean) {
+  async start(state: RoomState, camera: boolean, microphone: boolean) {
     if (!window.isSecureContext || typeof RTCPeerConnection === 'undefined') {
       throw new Error('Trình duyệt chưa hỗ trợ cuộc gọi tại địa chỉ này. Hãy mở website qua HTTPS.');
     }
-    // Start permission requests directly from the join action, before network
-    // requests. Publish each available device even if the other device fails.
-    const failures = await startRoomDevices(camera, microphone, stream => {
-      if (this.closed) { stream.getTracks().forEach(track => track.stop()); return; }
-      stream.getTracks().forEach(track => this.attachLocalTrack(track));
-      this.publishLocal();
-    });
-    if (this.closed) return;
-    if (failures.length) this.events.notice(failures.join(' '));
-    this.publishLocal();
     const ice = await roomIce();
     if (this.closed) return;
     this.iceServers = ice.ice_servers;
     this.scheduleIceRefresh(ice.expires_in);
-    const state = await joinRoom(this.code, this.clientId, this.session);
-    if (this.closed) { void leaveRoom(this.code, this.clientId, this.session).catch(() => undefined); return; }
     this.lastSuccess = Date.now();
     await this.applySnapshot(state);
-    if (!this.closed) this.schedule(100);
+    if (this.closed) return;
+    this.schedule(100);
+    // Access devices only after admission. Presence stays alive while the
+    // browser waits for permissions.
+    const failures = await startRoomDevices(camera, microphone, stream => {
+      if (this.closed) { stream.getTracks().forEach(track => track.stop()); return; }
+      for (const track of stream.getTracks()) {
+        if (track.kind === 'audio' && this.microphoneLocked) { track.stop(); continue; }
+        this.attachLocalTrack(track);
+        for (const peer of this.peers.values()) {
+          const sender = track.kind === 'video' ? peer.video : peer.audio;
+          void sender?.replaceTrack(track).catch(() => undefined);
+        }
+      }
+      this.publishLocal();
+      this.wake();
+    });
+    if (this.closed) return;
+    if (failures.length) this.events.notice(failures.join(' '));
+    this.publishLocal();
   }
 
   private scheduleIceRefresh(ttl: number) {

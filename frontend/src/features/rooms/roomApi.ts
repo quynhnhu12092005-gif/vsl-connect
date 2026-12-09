@@ -10,9 +10,12 @@ export type Participant = {
 };
 export type ModerationAction = 'mute' | 'allow_microphone' | 'kick';
 export type SignalKind = 'offer' | 'answer' | 'ice' | 'restart';
+export type AdmissionStatus = 'pending' | 'approved' | 'denied';
+export type AdmissionRequest = { id: string; display_name: string };
 export type RoomSignal = { id: number; sender_id: string; kind: SignalKind; data: RTCSessionDescriptionInit | RTCIceCandidateInit };
 export type RoomState = {
   room: RoomSummary; self_id: string; participants: Participant[];
+  admissions?: AdmissionRequest[];
   signals: RoomSignal[]; cursor: number; lease_seconds: number; poll_interval_ms: number;
 };
 export type MediaFlags = { camera_on: boolean; microphone_on: boolean; hand_raised: boolean };
@@ -23,7 +26,14 @@ export const roomIce = () => apiRequest<IceConfiguration>('/rooms/ice');
 export const createRoom = (title: string, visibility: 'public' | 'private', clientId: string, session: AuthSession) =>
   apiRequest<RoomState>('/rooms', { method: 'POST', csrfToken: session.csrf_token, body: { title, visibility, client_id: clientId } });
 export const joinRoom = (code: string, clientId: string, session: AuthSession) =>
-  apiRequest<RoomState>('/rooms/join', { method: 'POST', csrfToken: session.csrf_token, body: { code, client_id: clientId } });
+  apiRequest<RoomState | { admission: 'pending' }>('/rooms/join', { method: 'POST', csrfToken: session.csrf_token, body: { code, client_id: clientId } });
+export const getAdmission = (code: string, clientId: string, signal: AbortSignal) =>
+  apiRequest<{ admission: AdmissionStatus }>(`/rooms/${code}/admission?client_id=${clientId}`, { signal });
+export const cancelAdmission = (code: string, clientId: string, session: AuthSession) =>
+  apiRequest<void>(`/rooms/${code}/admission/cancel`, { method: 'POST', csrfToken: session.csrf_token, body: { client_id: clientId } });
+export const decideAdmission = (code: string, clientId: string, session: AuthSession, targetId: string, action: 'approve' | 'deny') =>
+  apiRequest<void>(`/rooms/${code}/admission/decide`, { method: 'POST', csrfToken: session.csrf_token,
+    body: { client_id: clientId, target_id: targetId, action } });
 export const syncRoom = (code: string, clientId: string, session: AuthSession, after: number, flags: MediaFlags, signal?: AbortSignal) =>
   apiRequest<RoomState>(`/rooms/${code}/sync`, { method: 'POST', csrfToken: session.csrf_token, signal, body: { client_id: clientId, after, ...flags } });
 export const sendRoomSignal = (code: string, clientId: string, session: AuthSession, recipientId: string, kind: SignalKind, data: object) =>

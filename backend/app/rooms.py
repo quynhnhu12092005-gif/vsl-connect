@@ -24,12 +24,13 @@ from sqlalchemy.exc import IntegrityError
 from app.auth import CurrentUser
 from app.dependencies import Db
 from app.models import User
-from app.room_models import CallRoom, RoomEntryLimit, RoomParticipant, RoomRemoval, RoomSignal
+from app.room_models import CallRoom, RoomAdmission, RoomEntryLimit, RoomParticipant, RoomRemoval, RoomSignal
 
 router = APIRouter(prefix='/api/v1/rooms', tags=['call rooms'])
 MAX_MEMBERS = 6
 LEASE_SECONDS = 90
 SIGNAL_SECONDS = 120
+ADMISSION_MINUTES = 5
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 
@@ -127,6 +128,11 @@ class ModerationInput(ParticipantInput):
     action: Literal['mute', 'allow_microphone', 'kick']
 
 
+class AdmissionDecision(ParticipantInput):
+    target_id: UUID
+    action: Literal['approve', 'deny']
+
+
 def expire_rooms(db, now):
     db.execute(delete(CallRoom).where(CallRoom.expires_at <= now))
 
@@ -215,8 +221,15 @@ def state_for(db, room, client_id, after=0):
     signals = db.scalars(select(RoomSignal).where(
         RoomSignal.room_id == room.id, RoomSignal.recipient_id == str(client_id), RoomSignal.id > after,
     ).order_by(RoomSignal.id).limit(100)).all()
+    admissions = []
+    if not room.is_public and str(client_id) == room.host_participant_id:
+        admissions = db.execute(select(RoomAdmission.client_id, User.display_name)
+            .join(User, User.id == RoomAdmission.user_id)
+            .where(RoomAdmission.room_id == room.id, RoomAdmission.status == 'pending', RoomAdmission.expires_at > utcnow())
+            .order_by(RoomAdmission.created_at, RoomAdmission.client_id)).all()
     return {
         'room': room_summary(room, len(rows)), 'self_id': str(client_id),
+        'admissions': [{'id': request_id, 'display_name': name} for request_id, name in admissions],
         'lease_seconds': LEASE_SECONDS, 'poll_interval_ms': 1800,
         'participants': [{'id': member.id, 'display_name': user.display_name,
             'avatar_url': user.avatar_url, 'is_creator': user.id == room.creator_id,
@@ -350,6 +363,7 @@ def join_room(payload: JoinInput, db: Db, user: RoomWriter, response: Response):
     now = utcnow()
     limit_entry(db, user.id, now)
     room = lock_room(db, payload.code, now)
+    response.headers['Cache-Control'] = 'no-store'
     if db.get(RoomRemoval, (room.id, user.id)):
         raise HTTPException(403, 'Trưởng phòng đã mời bạn ra. Bạn không thể vào lại phòng này.')
     client_id = str(payload.client_id)
@@ -367,6 +381,29 @@ def join_room(payload: JoinInput, db: Db, user: RoomWriter, response: Response):
         count = db.scalar(select(func.count()).select_from(RoomParticipant).where(RoomParticipant.room_id == room.id))
         if count >= MAX_MEMBERS:
             raise HTTPException(409, 'Phòng đã đủ 6 người. Hãy chọn phòng khác.')
+        if not room.is_public:
+            db.execute(delete(RoomAdmission).where(RoomAdmission.room_id == room.id, RoomAdmission.expires_at <= now))
+            admission = db.get(RoomAdmission, (room.id, user.id))
+            if admission and admission.status == 'denied':
+                raise HTTPException(403, 'Trưởng phòng đã từ chối yêu cầu tham gia.')
+            if admission and admission.client_id != client_id:
+                raise HTTPException(409, 'Bạn đã gửi yêu cầu từ tab khác. Hãy quay lại tab đó.')
+            if admission is None:
+                queued = db.scalar(select(func.count()).select_from(RoomAdmission).where(RoomAdmission.room_id == room.id))
+                if queued >= 30:
+                    raise HTTPException(429, 'Phòng chờ đang đầy. Hãy thử lại sau.')
+                occupied = db.scalar(select(RoomAdmission.user_id).where(
+                    RoomAdmission.room_id == room.id, RoomAdmission.client_id == client_id))
+                if occupied is not None:
+                    raise HTTPException(409, 'Phiên tham gia không hợp lệ.')
+                admission = RoomAdmission(room_id=room.id, user_id=user.id, client_id=client_id,
+                    status='pending', created_at=now, expires_at=now + timedelta(minutes=ADMISSION_MINUTES))
+                db.add(admission)
+            if admission.status == 'pending':
+                db.commit()
+                response.status_code = 202
+                return {'admission': 'pending'}
+            db.delete(admission)
         existing = RoomParticipant(id=client_id, room_id=room.id, user_id=user.id,
             joined_at=now, expires_at=now, camera_on=False, microphone_on=False,
             hand_raised=False, action_window=now, action_count=0)
@@ -378,6 +415,42 @@ def join_room(payload: JoinInput, db: Db, user: RoomWriter, response: Response):
     db.commit()
     response.headers['Cache-Control'] = 'no-store'
     return result
+
+
+@router.get('/{code}/admission')
+def admission_status(code: str, client_id: UUID, db: Db, user: CurrentUser, response: Response):
+    now = utcnow()
+    room = lock_room(db, code, now)
+    request = db.get(RoomAdmission, (room.id, user.id))
+    if not request or request.client_id != str(client_id) or request.expires_at <= now:
+        raise HTTPException(404, 'Yêu cầu tham gia đã hết hiệu lực. Hãy gửi lại nếu bạn vẫn muốn vào phòng.')
+    response.headers['Cache-Control'] = 'no-store'
+    return {'admission': request.status}
+
+
+@router.post('/{code}/admission/cancel', status_code=204)
+def cancel_admission(code: str, payload: ParticipantInput, db: Db, user: RoomWriter):
+    room = lock_room(db, code, utcnow())
+    request = db.get(RoomAdmission, (room.id, user.id))
+    if request and request.client_id == str(payload.client_id) and request.status != 'denied':
+        db.delete(request)
+    db.commit()
+
+
+@router.post('/{code}/admission/decide', status_code=204)
+def decide_admission(code: str, payload: AdmissionDecision, db: Db, user: RoomWriter):
+    now = utcnow()
+    room = lock_room(db, code, now)
+    require_host(db, room, user, payload.client_id)
+    request = db.scalar(select(RoomAdmission).where(RoomAdmission.room_id == room.id,
+        RoomAdmission.client_id == str(payload.target_id), RoomAdmission.expires_at > now))
+    if not request or request.status != 'pending':
+        raise HTTPException(404, 'Yêu cầu tham gia không còn trong phòng chờ.')
+    if payload.action == 'approve' and room.is_locked:
+        raise HTTPException(409, 'Hãy mở khóa phòng trước khi cho thành viên mới vào.')
+    request.status = 'approved' if payload.action == 'approve' else 'denied'
+    request.expires_at = now + timedelta(minutes=ADMISSION_MINUTES)
+    db.commit()
 
 
 @router.post('/{code}/sync')

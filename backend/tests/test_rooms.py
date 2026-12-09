@@ -57,10 +57,28 @@ def test_private_join_signaling_isolation_and_cascade(client):
     with TestClient(app) as guest:
         guest_headers = sign_in(guest, 'learner@example.com')
         guest_id = str(uuid4())
-        joined = guest.post('/api/v1/rooms/join', headers=guest_headers,
-            json={'code': code.lower(), 'client_id': guest_id})
+        join = {'code': code.lower(), 'client_id': guest_id}
+        admission = f'/api/v1/rooms/{code}/admission'
+        sync_url = f'/api/v1/rooms/{code}/sync'
+        pending = guest.post('/api/v1/rooms/join', headers=guest_headers, json=join)
+        assert pending.status_code == 202 and pending.json() == {'admission': 'pending'}
+        assert guest.post(sync_url, headers=guest_headers, json={'client_id': guest_id}).status_code == 403
+        assert guest.get(admission, params={'client_id': owner_id}).status_code == 404
+        assert guest.get(admission, params={'client_id': guest_id}).json() == {'admission': 'pending'}
+        owner_snapshot = client.post(sync_url, headers=owner_headers, json={'client_id': owner_id}).json()
+        assert owner_snapshot['admissions'] == [{'id': guest_id, 'display_name': 'Learner'}]
+        decision = {'client_id': owner_id, 'target_id': guest_id, 'action': 'approve'}
+        assert guest.post(f'{admission}/decide', headers=guest_headers, json=decision).status_code == 403
+        assert guest.post(f'{admission}/cancel', headers=guest_headers, json={'client_id': guest_id}).status_code == 204
+        assert client.post(f'{admission}/decide', headers=owner_headers, json=decision).status_code == 404
+        assert guest.post('/api/v1/rooms/join', headers=guest_headers, json=join).status_code == 202
+        assert client.post(f'{admission}/decide', headers=owner_headers, json=decision).status_code == 204
+        assert guest.get(admission, params={'client_id': guest_id}).json() == {'admission': 'approved'}
+        joined = guest.post('/api/v1/rooms/join', headers=guest_headers, json=join)
         assert joined.status_code == 200
         assert len(joined.json()['participants']) == 2
+        assert joined.json()['admissions'] == []
+        assert guest.get(admission, params={'client_id': guest_id}).status_code == 404
         # Knowing another participant's public ID cannot impersonate them.
         assert guest.post(f'/api/v1/rooms/{code}/sync', headers=guest_headers,
             json={'client_id': owner_id}).status_code == 403
@@ -100,6 +118,23 @@ def test_private_join_signaling_isolation_and_cascade(client):
             assert db.scalar(select(func.count()).select_from(RoomSignal)) == 0
         assert guest.post('/api/v1/rooms/join', headers=guest_headers,
             json={'code': code, 'client_id': str(uuid4())}).status_code == 404
+
+
+def test_private_admission_denial_applies_to_other_tabs(client):
+    owner_headers = sign_in(client)
+    state, owner_id = create(client, owner_headers, 'private')
+    code = state['room']['code']
+    with TestClient(app) as guest:
+        headers = sign_in(guest, 'learner@example.com')
+        client_id = str(uuid4())
+        join = {'code': code, 'client_id': client_id}
+        admission = f'/api/v1/rooms/{code}/admission'
+        assert guest.post('/api/v1/rooms/join', headers=headers, json=join).status_code == 202
+        deny = {'client_id': owner_id, 'target_id': client_id, 'action': 'deny'}
+        assert client.post(f'{admission}/decide', headers=owner_headers, json=deny).status_code == 204
+        assert guest.get(admission, params={'client_id': client_id}).json() == {'admission': 'denied'}
+        assert guest.post('/api/v1/rooms/join', headers=headers,
+            json={**join, 'client_id': str(uuid4())}).status_code == 403
 
 
 def test_host_can_lock_mute_and_remove_members(client):

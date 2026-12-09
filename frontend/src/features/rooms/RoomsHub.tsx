@@ -50,7 +50,7 @@ export function RoomsHub() {
       createId.current ??= crypto.randomUUID();
       const result = await createRoom(title.trim(), visibility, createId.current, session);
       rememberRoomClient(result.room.code, createId.current);
-      navigate(roomPath(result.room.code), { state: { created: true } });
+      navigate(roomPath(result.room.code));
       createId.current = null;
     } catch (failure) { setCreateError(failure instanceof Error ? failure.message : 'Không tạo được phòng.'); }
     finally { setBusy(false); }
@@ -85,7 +85,7 @@ export function RoomsHub() {
           <label>Tên phòng<input required maxLength={80} placeholder="Ví dụ: Cùng luyện ký hiệu hôm nay" value={title} onChange={event => setTitle(event.target.value)} disabled={busy} /></label>
           <fieldset className="rooms-visibility"><legend>Ai có thể tìm thấy phòng?</legend>
             <label className={visibility === 'public' ? 'selected' : ''}><input type="radio" name="room-visibility" value="public" checked={visibility === 'public'} onChange={() => setVisibility('public')} disabled={busy} /><Icon name="public" /><span><strong>Công khai</strong><small>Hiển thị trong danh sách phòng</small></span></label>
-            <label className={visibility === 'private' ? 'selected' : ''}><input type="radio" name="room-visibility" value="private" checked={visibility === 'private'} onChange={() => setVisibility('private')} disabled={busy} /><Icon name="lock" /><span><strong>Riêng tư</strong><small>Tham gia bằng mã hoặc link mời</small></span></label>
+            <label className={visibility === 'private' ? 'selected' : ''}><input type="radio" name="room-visibility" value="private" checked={visibility === 'private'} onChange={() => setVisibility('private')} disabled={busy} /><Icon name="lock" /><span><strong>Riêng tư</strong><small>Gửi yêu cầu bằng mã hoặc link mời</small></span></label>
           </fieldset>
           {createError && <div id={createErrorId} className="rooms-alert" role="alert">{createError}</div>}
           <button className="rooms-button primary" aria-describedby={createError ? createErrorId : undefined} disabled={busy || !title.trim()}>{busy ? 'Đang tạo phòng…' : createError ? 'Thử tạo lại phòng' : 'Tạo phòng'}<Icon name="arrow_forward" /></button>

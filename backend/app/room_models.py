@@ -36,6 +36,17 @@ class RoomParticipant(Base):
     __table_args__ = (UniqueConstraint('room_id', 'user_id', name='uq_room_participant_user'),)
 
 
+class RoomAdmission(Base):
+    __tablename__ = 'room_admissions'
+    room_id: Mapped[str] = mapped_column(ForeignKey('call_rooms.id', ondelete='CASCADE'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True, index=True)
+    client_id: Mapped[str] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    __table_args__ = (UniqueConstraint('room_id', 'client_id', name='uq_room_admission_client'),)
+
+
 class RoomRemoval(Base):
     __tablename__ = 'room_removals'
     room_id: Mapped[str] = mapped_column(ForeignKey('call_rooms.id', ondelete='CASCADE'), primary_key=True)

@@ -2,9 +2,11 @@
 
 ## Chức năng
 
-Mở **Phòng gọi video** trên thanh menu chính (`/phong-goi-video`) sau khi đăng nhập để tạo phòng công khai hoặc riêng tư. Phần tạo, tìm và danh sách phòng nằm ở trang riêng; trang **Công cụ giao tiếp** giữ từ vựng và chuyển văn bản thành giọng nói. Phòng có tối đa **6 tài khoản**, tham gia bằng mã 10 ký tự hoặc link `/phong-goi-video/{code}`. Link mời cũ `/giao-tiep/phong/{code}` vẫn chuyển tới đúng phòng. Phòng riêng tư không xuất hiện trong danh sách; ai có lời mời và tài khoản đều có thể tham gia. Không có chat, ghi hình hay tải video cuộc gọi lên Cloudinary.
+Mở **Phòng gọi video** trên thanh menu chính (`/phong-goi-video`) sau khi đăng nhập để tạo phòng công khai hoặc riêng tư. Phần tạo, tìm và danh sách phòng nằm ở trang riêng; trang **Công cụ giao tiếp** giữ từ vựng và chuyển văn bản thành giọng nói. Phòng có tối đa **6 tài khoản**, tham gia bằng mã 10 ký tự hoặc link `/phong-goi-video/{code}`. Link mời cũ `/giao-tiep/phong/{code}` vẫn chuyển tới đúng phòng. Người dùng vào phòng công khai trực tiếp nếu còn chỗ và phòng đang mở. Phòng riêng tư ẩn khỏi danh sách. Mã và link của phòng riêng tư cho phép gửi yêu cầu để trưởng phòng duyệt trong mục **Phòng chờ**. Sau khi được duyệt, người dùng nhấn **Vào phòng** để tham gia. Yêu cầu chờ hết hạn sau 5 phút. Không có chat, ghi hình hay tải video cuộc gọi lên Cloudinary.
 
-Người tạo vào phòng với camera/micro tắt. Người nhận lời mời chọn thiết bị trước khi vào. Có thể bật/tắt camera, micro, giơ tay, ghim video, xem toàn màn hình và kết nối lại. Khi tắt thiết bị hoặc rời phòng, ứng dụng dừng track camera/micro.
+Trong mục **Lời mời của bạn**, bạn bè có thể quét mã QR bằng camera điện thoại để mở cùng link mời. Với phòng riêng tư, người quét vẫn gửi yêu cầu để trưởng phòng duyệt.
+
+Cả người tạo phòng và người nhận lời mời đều chọn camera và micro trên màn hình chuẩn bị rồi nhấn **Vào phòng**. Hai thiết bị mặc định tắt. Có thể bật/tắt camera, micro, giơ tay, ghim video, xem toàn màn hình và kết nối lại. Khi tắt thiết bị hoặc rời phòng, ứng dụng dừng track camera/micro.
 
 Nhấn **Thu nhỏ video** khi một thành viên đang phát video để mở cửa sổ Picture-in-Picture. Phòng ưu tiên video đã ghim, sau đó chọn một video đang phát. Khi thiết bị và trình duyệt hỗ trợ, cửa sổ nổi có thể tiếp tục hiển thị khi chuyển ứng dụng. Trình duyệt cũng có thể tự mở cửa sổ khi chuyển tab nếu đã cấp quyền tự động. Cửa sổ hiển thị một video. Quay lại phòng để xem phụ đề và dùng các điều khiển cuộc gọi.
 
@@ -63,7 +65,7 @@ CLOUDFLARE_TURN_API_TOKEN=
 ## Đưa thay đổi lên môi trường thật
 
 1. Sao lưu database trước migration. Kiểm tra `.env` local trỏ đúng database định dùng; không chạy seed/demo lên dữ liệu thật.
-2. Chạy tới revision `l26d_room_moderation` trước khi triển khai bản có quyền trưởng phòng. Migration thêm các cột điều hành và bảng lưu tài khoản đã bị mời ra theo từng phòng. Chạy migration bằng image backend **đã build từ code mới**:
+2. Chạy tới revision `m26e_room_admissions` trước khi triển khai phòng chờ riêng tư. Migration thêm bảng lưu yêu cầu tham gia theo từng phòng. Chạy migration bằng image backend **đã build từ code mới**:
 
 ```powershell
 docker compose build backend

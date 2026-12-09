@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { QRCodeCanvas } from 'qrcode.react';
 import { Icon } from '../../components/ui/Icon';
+import { ApiError } from '../../services/adminApi';
 import { RoomCall, type PeerView } from './RoomCall';
 import { RoomCaptions, type CaptionLine } from './RoomCaptions';
 import type { RoomCaption } from './captions';
 import { closeRoomPip, inRoomPip, openRoomPip, roomPipEvents, roomPipVideo } from './roomPictureInPicture';
-import { ROOMS_PATH, moderateRoom, readRoomCode, rememberRoomReturn, roomClientId, roomInvite, setRoomLock,
-  type MediaFlags, type ModerationAction, type Participant, type RoomState } from './roomApi';
+import { ROOMS_PATH, cancelAdmission, decideAdmission, getAdmission, joinRoom, leaveRoom, moderateRoom,
+  readRoomCode, rememberRoomReturn, roomClientId, roomInvite, setRoomLock,
+  type AdmissionStatus, type MediaFlags, type ModerationAction, type Participant, type RoomState } from './roomApi';
 import { useRoomSession } from './useRoomSession';
 import './rooms.css';
 
@@ -60,17 +63,17 @@ export function MeetingRoomPage() {
   const { code: rawCode = '' } = useParams();
   const code = readRoomCode(rawCode);
   const { session, loading, error: sessionError, retry } = useRoomSession();
-  const location = useLocation();
   const navigate = useNavigate();
   const [snapshot, setSnapshot] = useState<RoomState | null>(null);
   const [peers, setPeers] = useState<PeerView[]>([]);
   const [localStream, setLocalStream] = useState<MediaStream>();
   const [flags, setFlags] = useState<MediaFlags>(initialFlags);
-  const [camera, setCamera] = useState(true);
+  const [camera, setCamera] = useState(false);
   const [microphone, setMicrophone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [moderationBusy, setModerationBusy] = useState(false);
+  const [admission, setAdmission] = useState<AdmissionStatus | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
@@ -88,7 +91,7 @@ export function MeetingRoomPage() {
   const controller = useRef<RoomCall | null>(null);
   const alive = useRef(false);
   const joining = useRef(false);
-  const autoJoined = useRef('');
+  const roomGeneration = useRef(0);
 
   const addCaption = useCallback((senderId: string, caption: RoomCaption) => {
     const line = { ...caption, senderId, id: ++captionId.current, expires: Date.now() + 12_000 };
@@ -112,6 +115,8 @@ export function MeetingRoomPage() {
   useEffect(() => {
     alive.current = true;
     setSnapshot(null); setPeers([]); setLocalStream(undefined); setFlags(initialFlags);
+    setCamera(false); setMicrophone(false);
+    setAdmission(null);
     setPinned(null); setError(''); setNotice(''); setBusy(false); setReconnecting(false);
     setCaptions([]); setSpeechCaptions(false); setSignCaptions(false);
     joining.current = false;
@@ -122,6 +127,7 @@ export function MeetingRoomPage() {
     document.addEventListener('visibilitychange', wake);
     return () => {
       alive.current = false;
+      roomGeneration.current++;
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('online', wake);
       document.removeEventListener('visibilitychange', wake);
@@ -130,54 +136,120 @@ export function MeetingRoomPage() {
     };
   }, [code]);
 
-  async function enter(withCamera = camera, withMicrophone = microphone) {
+  async function enter(withCamera: boolean, withMicrophone: boolean) {
     if (!code || !session || joining.current || controller.current) return;
     joining.current = true; setBusy(true); setError(''); setNotice('');
-    const call = new RoomCall(code, roomClientId(code), session, {
-      snapshot: state => { if (alive.current && controller.current === call) setSnapshot(state); },
-      peers: value => { if (alive.current && controller.current === call) setPeers(value); },
-      local: (stream, value) => {
-        if (!alive.current || controller.current !== call) return;
-        setLocalStream(stream);
-        setFlags(value);
-        if (!value.microphone_on) setSpeechCaptions(false);
-        if (!value.camera_on) setSignCaptions(false);
-      },
-      caption: (senderId, caption) => {
-        if (alive.current && controller.current === call) addCaption(senderId, caption);
-      },
-      network: value => { if (alive.current && controller.current === call) setReconnecting(value); },
-      notice: value => { if (alive.current && controller.current === call) setNotice(value); },
-      ended: reason => {
-        if (controller.current !== call) return;
-        controller.current = null;
-        if (alive.current) {
-          setSnapshot(null); setPeers([]); setLocalStream(undefined); setFlags(initialFlags); setReconnecting(false);
-          setCaptions([]); setSpeechCaptions(false); setSignCaptions(false);
-          if (reason) setError(reason);
-        }
-      },
-    });
-    controller.current = call;
-    try { await call.start(withCamera, withMicrophone); }
-    catch (failure) {
-      call.close();
-      if (alive.current) setError(failure instanceof Error ? failure.message : 'Không tham gia được phòng. Hãy thử lại.');
+    const generation = roomGeneration.current;
+    const clientId = roomClientId(code);
+    let call: RoomCall | undefined;
+    try {
+      const state = await joinRoom(code, clientId, session);
+      if (generation !== roomGeneration.current) {
+        if (!('admission' in state)) void leaveRoom(code, clientId, session).catch(() => undefined);
+        return;
+      }
+      if ('admission' in state) {
+        setAdmission(state.admission);
+        return;
+      }
+      setAdmission(null);
+      call = new RoomCall(code, clientId, session, {
+        snapshot: state => { if (alive.current && controller.current === call) setSnapshot(state); },
+        peers: value => { if (alive.current && controller.current === call) setPeers(value); },
+        local: (stream, value) => {
+          if (!alive.current || controller.current !== call) return;
+          setLocalStream(stream);
+          setFlags(value);
+          if (!value.microphone_on) setSpeechCaptions(false);
+          if (!value.camera_on) setSignCaptions(false);
+        },
+        caption: (senderId, caption) => {
+          if (alive.current && controller.current === call) addCaption(senderId, caption);
+        },
+        network: value => { if (alive.current && controller.current === call) setReconnecting(value); },
+        notice: value => { if (alive.current && controller.current === call) setNotice(value); },
+        ended: reason => {
+          if (controller.current !== call) return;
+          controller.current = null;
+          if (alive.current) {
+            setSnapshot(null); setPeers([]); setLocalStream(undefined); setFlags(initialFlags); setReconnecting(false);
+            setCaptions([]); setSpeechCaptions(false); setSignCaptions(false);
+            if (reason) setError(reason);
+          }
+        },
+      });
+      controller.current = call;
+      await call.start(state, withCamera, withMicrophone);
+    } catch (failure) {
+      call?.close();
+      if (generation === roomGeneration.current) {
+        setError(failure instanceof Error ? failure.message : 'Không tham gia được phòng. Hãy thử lại.');
+      }
     } finally {
-      joining.current = false;
-      if (alive.current) setBusy(false);
+      if (generation === roomGeneration.current) {
+        joining.current = false;
+        setBusy(false);
+      }
     }
   }
 
   useEffect(() => {
-    const created = (location.state as { created?: boolean } | null)?.created;
-    if (created && code && session && autoJoined.current !== code) {
-      autoJoined.current = code;
-      // Creating the room was an explicit join action. Start with devices off;
-      // accessing either device still requires an explicit control click.
-      void enter(false, false);
+    if (admission !== 'pending' || !code || !session) return;
+    const clientId = roomClientId(code);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll(roomCode: string) {
+      try {
+        const result = await getAdmission(roomCode, clientId, controller.signal);
+        if (controller.signal.aborted) return;
+        setError('');
+        if (result.admission !== 'pending') { setAdmission(result.admission); return; }
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        if (failure instanceof ApiError && [401, 403, 404, 410].includes(failure.status)) {
+          setAdmission(null);
+          setError(failure.message);
+          return;
+        }
+        setError('Chưa kiểm tra được yêu cầu. Đang tự thử lại…');
+      }
+      timer = setTimeout(() => void poll(roomCode), 2000);
     }
-  }, [code, session?.user.id, location.state]);
+    void poll(code);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [admission, code, session]);
+
+  async function withdraw() {
+    if (!code || !session || busy) return;
+    const generation = roomGeneration.current;
+    setBusy(true); setError('');
+    try {
+      await cancelAdmission(code, roomClientId(code), session);
+      if (generation === roomGeneration.current) setAdmission(null);
+    } catch (failure) {
+      if (generation === roomGeneration.current) setError(failure instanceof Error ? failure.message : 'Không thể hủy yêu cầu.');
+    } finally {
+      if (generation === roomGeneration.current) setBusy(false);
+    }
+  }
+
+  async function reviewAdmission(targetId: string, action: 'approve' | 'deny') {
+    const call = controller.current;
+    if (!call || !session || moderationBusy) return;
+    setModerationBusy(true);
+    setNotice('');
+    try {
+      await decideAdmission(call.code, call.clientId, session, targetId, action);
+      if (controller.current === call) setSnapshot(state => state && {
+        ...state, admissions: state.admissions?.filter(request => request.id !== targetId),
+      });
+    } catch (failure) {
+      if (controller.current === call) setNotice(failure instanceof Error ? failure.message : 'Không thể xử lý yêu cầu.');
+    } finally {
+      if (controller.current === call) call.wake();
+      if (alive.current) setModerationBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!loading && !session) controller.current?.close('Vui lòng đăng nhập lại để tham gia phòng.');
@@ -312,10 +384,12 @@ export function MeetingRoomPage() {
       <div className="rooms-alert" role="alert">{sessionError}<button onClick={retry}>Thử lại</button></div> : !session ?
       <div className="room-prejoin"><span className="rooms-card-icon"><Icon name="lock" /></span><h2>Đăng nhập để gặp mọi người</h2><p>Lời mời sẽ được giữ lại để bạn quay về phòng sau khi đăng nhập.</p><Link className="rooms-button primary" to="/dang-nhap" onClick={() => rememberRoomReturn(code)}>Đăng nhập <Icon name="arrow_forward" /></Link></div> : !snapshot ?
       <div className="room-prejoin"><span className="rooms-card-icon"><Icon name="video_call" /></span><h2>Sẵn sàng gặp nhau?</h2>
-        <p>Camera và micro chỉ được truy cập sau khi bạn nhấn tham gia. Bạn có thể vào để quan sát rồi bật thiết bị sau.</p>
+        <p>Camera và micro chỉ được truy cập khi bạn đã được vào phòng. Phòng riêng tư cần trưởng phòng duyệt trước.</p>
         <span className="room-code">{code.slice(0, 5)}-{code.slice(5)}</span>
         <div className="room-device-options"><label><input type="checkbox" checked={camera} onChange={event => setCamera(event.target.checked)} disabled={busy} /><Icon name="videocam" />Bật camera khi vào</label><label><input type="checkbox" checked={microphone} onChange={event => setMicrophone(event.target.checked)} disabled={busy} /><Icon name="mic" />Bật micro khi vào</label></div>
-        <button className="rooms-button primary" onClick={() => void enter(camera, microphone)} disabled={busy}>{busy ? 'Đang tham gia…' : 'Vào phòng'}<Icon name="arrow_forward" /></button>
+        {admission && <p role="status">{admission === 'pending' ? 'Đang chờ trưởng phòng duyệt yêu cầu.' : admission === 'approved' ? 'Trưởng phòng đã duyệt. Bạn có thể vào phòng.' : 'Trưởng phòng đã từ chối yêu cầu tham gia.'}</p>}
+        {(admission === 'pending' || admission === 'approved') && <button type="button" className="rooms-button secondary" onClick={() => void withdraw()} disabled={busy}>Hủy yêu cầu</button>}
+        {admission !== 'pending' && admission !== 'denied' && <button className="rooms-button primary" onClick={() => void enter(camera, microphone)} disabled={busy}>{busy ? 'Đang tham gia…' : 'Vào phòng'}<Icon name="arrow_forward" /></button>}
         <Link className="room-back" to={ROOMS_PATH}>Quay lại danh sách phòng</Link>
       </div> : <>
       {reconnecting && <div className="rooms-alert notice" role="status"><Icon name="sync" />Kết nối đang gián đoạn. Đang tự kết nối lại; bạn không cần rời phòng.</div>}
@@ -329,7 +403,6 @@ export function MeetingRoomPage() {
             ownVideo={own ? ownVideo : undefined}
             onPin={() => setPinned(previous => previous === member.id ? null : member.id)} />;
         })}
-        {participants.length === 1 && <div className="room-waiting"><Icon name="group_add" /><h2>Không gian đã sẵn sàng</h2><p>Gửi link mời để bạn bè tham gia. Khi có người vào, video sẽ xuất hiện tại đây.</p><button className="rooms-button secondary" onClick={copyInvite}>Mời bạn bè <Icon name="link" /></button></div>}
       </section>
       <RoomCaptions lines={captions} participants={participants} selfId={snapshot.self_id}
         audioTrack={captionAudio} videoTrack={captionVideo} video={ownVideo} speech={speechCaptions} sign={signCaptions}
@@ -337,6 +410,19 @@ export function MeetingRoomPage() {
         onCaption={shareCaption} />
       </div>
       <aside className="room-sidebar" aria-label="Thông tin phòng"><section><h2><Icon name="groups" /> Trong phòng <span>{participants.length}/6</span></h2>
+        {self?.is_host && snapshot.room.visibility === 'private' && <div className="room-admissions">
+          <h3>Phòng chờ</h3>
+          <p role="status">{snapshot.admissions?.length ? `${snapshot.admissions.length} yêu cầu tham gia` : 'Chưa có yêu cầu tham gia.'}</p>
+          <ul>{snapshot.admissions?.map(request => <li key={request.id}>
+            <strong>{request.display_name}</strong>
+            <div className="room-member-actions">
+              <button type="button" className="rooms-button secondary" disabled={moderationBusy || snapshot.room.is_locked}
+                aria-label={`Cho ${request.display_name} vào phòng`} onClick={() => void reviewAdmission(request.id, 'approve')}>Cho vào</button>
+              <button type="button" className="rooms-button secondary" disabled={moderationBusy}
+                aria-label={`Từ chối yêu cầu của ${request.display_name}`} onClick={() => void reviewAdmission(request.id, 'deny')}>Từ chối</button>
+            </div>
+          </li>)}</ul>
+        </div>}
         {self?.is_host && <button type="button" className="rooms-button secondary room-lock-button" disabled={moderationBusy} onClick={() => void manageRoom(!snapshot.room.is_locked)}>
           <Icon name={snapshot.room.is_locked ? 'lock_open' : 'lock'} />{snapshot.room.is_locked ? 'Mở khóa tham gia' : 'Khóa người mới tham gia'}
         </button>}
@@ -357,12 +443,16 @@ export function MeetingRoomPage() {
           </div>}
         </li>)}</ul>
       </section><section className="room-invite-panel"><h2><Icon name={snapshot.room.visibility === 'private' ? 'lock' : 'public'} /> Lời mời của bạn</h2><label>Mã phòng<span className="room-code">{code.slice(0, 5)}-{code.slice(5)}</span></label>
+        <figure className="room-invite-qr">
+          <QRCodeCanvas value={roomInvite(code)} size={172} marginSize={4} level="M" role="img" aria-label="Mã QR của link mời vào phòng" />
+          <figcaption>Quét bằng camera điện thoại để mở phòng.</figcaption>
+        </figure>
         <label>Link tham gia<input readOnly value={roomInvite(code)} onFocus={event => event.target.select()} /></label><button className="rooms-button secondary" onClick={copyInvite}><Icon name="content_copy" /> Sao chép link</button>
-        <p>{snapshot.room.visibility === 'private' ? 'Phòng không xuất hiện trong danh sách công khai. Người có mã hoặc link có thể tham gia sau khi đăng nhập.' : 'Mọi người đã đăng nhập có thể tìm thấy phòng này.'}</p>
+        <p>{snapshot.room.visibility === 'private' ? 'Phòng không xuất hiện trong danh sách công khai. Người có mã hoặc link có thể gửi yêu cầu để trưởng phòng duyệt.' : 'Mọi người đã đăng nhập có thể tìm thấy phòng này.'}</p>
       </section></aside></div>
       <footer className="room-controls" aria-label="Điều khiển cuộc gọi">
-        <div><button className={`room-control${flags.camera_on ? ' on' : ''}`} onClick={() => void toggle('video')} disabled={mediaBusy} aria-pressed={flags.camera_on}><Icon name={flags.camera_on ? 'videocam' : 'videocam_off'} /><span>{flags.camera_on ? 'Tắt camera' : 'Bật camera'}</span></button>
-          <button className={`room-control${flags.microphone_on ? ' on' : ''}`} onClick={() => void toggle('audio')} disabled={mediaBusy || self?.microphone_locked} aria-pressed={flags.microphone_on}><Icon name={flags.microphone_on ? 'mic' : 'mic_off'} /><span>{self?.microphone_locked ? 'Micro đã khóa' : flags.microphone_on ? 'Tắt micro' : 'Bật micro'}</span></button>
+        <div><button className={`room-control${flags.camera_on ? ' on' : ''}`} onClick={() => void toggle('video')} disabled={busy || mediaBusy} aria-pressed={flags.camera_on}><Icon name={flags.camera_on ? 'videocam' : 'videocam_off'} /><span>{flags.camera_on ? 'Tắt camera' : 'Bật camera'}</span></button>
+          <button className={`room-control${flags.microphone_on ? ' on' : ''}`} onClick={() => void toggle('audio')} disabled={busy || mediaBusy || self?.microphone_locked} aria-pressed={flags.microphone_on}><Icon name={flags.microphone_on ? 'mic' : 'mic_off'} /><span>{self?.microphone_locked ? 'Micro đã khóa' : flags.microphone_on ? 'Tắt micro' : 'Bật micro'}</span></button>
           <button className={`room-control${flags.hand_raised ? ' hand-on' : ''}`} onClick={() => controller.current?.raiseHand()} aria-pressed={flags.hand_raised}><Icon name="front_hand" /><span>{flags.hand_raised ? 'Hạ tay' : 'Giơ tay'}</span></button>
           <button className="room-control" onClick={() => controller.current?.reconnect()}><Icon name="sync" /><span>Kết nối lại</span></button></div>
         <button className="room-control room-leave" onClick={leave}><Icon name="call_end" /><span>Rời phòng</span></button>
