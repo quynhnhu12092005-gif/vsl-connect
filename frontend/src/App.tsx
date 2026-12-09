@@ -9,6 +9,7 @@ import { ReviewPage } from './pages/ReviewPage';
 import { CommunicationPage } from './pages/CommunicationPage';
 import { RoomsPage } from './pages/RoomsPage';
 import { MeetingRoomPage } from './features/rooms/MeetingRoomPage';
+import { FriendsPage } from './features/friends/FriendsPage';
 import { readRoomCode, roomPath, ROOMS_PATH } from './features/rooms/roomApi';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage } from './pages/LoginPage';
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="giao-tiep/phong" element={<LegacyRoomRedirect />} />
         <Route path="giao-tiep/phong/:code" element={<LegacyRoomRedirect />} />
         <Route path="dang-nhap" element={<LoginPage />} />
+        <Route path="ban-be" element={<FriendsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.admin import router as admin_router
 from app.auth import router as auth_router
+from app.friends import router as friends_router
 from app.google_auth import router as google_auth_router
 from app.gesture import router as gesture_router
 from app.learning import router as learning_router
@@ -30,6 +31,7 @@ app.include_router(gesture_router)
 app.include_router(profile_router)
 app.include_router(rooms_router)
 app.include_router(learning_router)
+app.include_router(friends_router)
 
 
 def database_session():

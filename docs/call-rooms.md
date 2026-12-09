@@ -6,6 +6,8 @@ Mở **Phòng gọi video** trên thanh menu chính (`/phong-goi-video`) sau khi
 
 Trong mục **Lời mời của bạn**, bạn bè có thể quét mã QR bằng camera điện thoại để mở cùng link mời. Với phòng riêng tư, người quét vẫn gửi yêu cầu để trưởng phòng duyệt.
 
+Trong danh sách thành viên cuộc gọi, nhấn **Kết bạn** để gửi lời mời cho người cùng phòng. Mục **Bạn bè** ở phòng gọi và trang tài khoản dùng để trả lời lời mời, nhắn tin chữ 1–1 sau khi kết bạn và chia sẻ link tới trang Ôn tập. Chặn liên hệ sẽ hủy kết bạn, chặn lời mời và khóa truy cập cuộc trò chuyện giữa hai tài khoản. Bỏ chặn cho phép gửi lời mời mới khi gặp lại trong phòng. Quyền tham gia cuộc gọi vẫn do phòng quyết định.
+
 Cả người tạo phòng và người nhận lời mời đều chọn camera và micro trên màn hình chuẩn bị rồi nhấn **Vào phòng**. Hai thiết bị mặc định tắt. Có thể bật/tắt camera, micro, giơ tay, ghim video, xem toàn màn hình và kết nối lại. Khi tắt thiết bị hoặc rời phòng, ứng dụng dừng track camera/micro.
 
 Nhấn **Thu nhỏ video** khi một thành viên đang phát video để mở cửa sổ Picture-in-Picture. Phòng ưu tiên video đã ghim, sau đó chọn một video đang phát. Khi thiết bị và trình duyệt hỗ trợ, cửa sổ nổi có thể tiếp tục hiển thị khi chuyển ứng dụng. Trình duyệt cũng có thể tự mở cửa sổ khi chuyển tab nếu đã cấp quyền tự động. Cửa sổ hiển thị một video. Quay lại phòng để xem phụ đề và dùng các điều khiển cuộc gọi.
@@ -65,7 +67,7 @@ CLOUDFLARE_TURN_API_TOKEN=
 ## Đưa thay đổi lên môi trường thật
 
 1. Sao lưu database trước migration. Kiểm tra `.env` local trỏ đúng database định dùng; không chạy seed/demo lên dữ liệu thật.
-2. Chạy tới revision `m26e_room_admissions` trước khi triển khai phòng chờ riêng tư. Migration thêm bảng lưu yêu cầu tham gia theo từng phòng. Chạy migration bằng image backend **đã build từ code mới**:
+2. Chạy tới revision `n26f_friends` trước khi triển khai mục Bạn bè. Migration thêm ba bảng cho kết bạn, chặn liên hệ và tin nhắn. Nếu cơ sở dữ liệu chưa có `m26e_room_admissions`, Alembic sẽ áp dụng migration phòng chờ trước. Chạy migration bằng image backend **đã build từ code mới**:
 
 ```powershell
 docker compose build backend

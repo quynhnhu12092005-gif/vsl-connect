@@ -19,6 +19,7 @@ export function AccountProfile({ session, onSessionChange, onSignOut, error }: {
   return <div className="account-page mx-auto max-w-[1120px] px-5 py-8 sm:px-8 lg:py-12">
     <Link to="/" className="account-back"><Icon name="arrow_back" />Về trang chủ</Link>
     <div className="account-page-heading"><p className="theme-eyebrow">KHÔNG GIAN CÁ NHÂN</p><h1>Tài khoản của bạn</h1><p>Thêm một chút dấu ấn riêng cho hành trình học của mình.</p></div>
+    <Link to="/ban-be" className="account-button account-button--quiet"><Icon name="group" />Bạn bè và tin nhắn</Link>
     <GoogleSuccess /><GoogleError />
     {error && <p className="account-message account-message--error" role="alert">{error}</p>}
     <section className="account-identity" aria-label="Hồ sơ cá nhân"><UserAvatar name={user.display_name} src={user.avatar_url} className="h-20 w-20 text-2xl sm:h-24 sm:w-24" /><div><span className="account-role"><Icon name={user.role === 'admin' ? 'admin_panel_settings' : 'school'} />{user.role === 'admin' ? 'Quản trị viên' : 'Học viên'}</span><h2>{user.display_name}</h2><p>{user.email}</p></div><span className="account-identity-decoration" aria-hidden="true"><Icon name="sign_language" /></span></section>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import { Icon } from '../../components/ui/Icon';
-import { ApiError } from '../../services/adminApi';
+import { ApiError, apiRequest } from '../../services/adminApi';
 import { RoomCall, type PeerView } from './RoomCall';
 import { RoomCaptions, type CaptionLine } from './RoomCaptions';
 import type { RoomCaption } from './captions';
@@ -73,6 +73,8 @@ export function MeetingRoomPage() {
   const [busy, setBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [moderationBusy, setModerationBusy] = useState(false);
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [friendInvites, setFriendInvites] = useState<Record<string, 'pending' | 'accepted'>>({});
   const [admission, setAdmission] = useState<AdmissionStatus | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -117,6 +119,8 @@ export function MeetingRoomPage() {
     setSnapshot(null); setPeers([]); setLocalStream(undefined); setFlags(initialFlags);
     setCamera(false); setMicrophone(false);
     setAdmission(null);
+    setFriendInvites({});
+    setSendingInvite(false);
     setPinned(null); setError(''); setNotice(''); setBusy(false); setReconnecting(false);
     setCaptions([]); setSpeechCaptions(false); setSignCaptions(false);
     joining.current = false;
@@ -334,6 +338,27 @@ export function MeetingRoomPage() {
     catch { setCopied('Hãy chọn và sao chép link trong ô bên dưới.'); }
   }
 
+  async function inviteFriend(member: Participant) {
+    const call = controller.current;
+    if (!call || !session || sendingInvite) return;
+    const generation = roomGeneration.current;
+    setSendingInvite(true);
+    setNotice('');
+    try {
+      const result = await apiRequest<{ status: 'pending' | 'accepted' }>('/friends/invite', {
+        method: 'POST', csrfToken: session.csrf_token,
+        body: { code: call.code, client_id: call.clientId, target_id: member.id },
+      });
+      if (controller.current !== call) return;
+      setFriendInvites(previous => ({ ...previous, [member.id]: result.status }));
+      setNotice(result.status === 'accepted' ? 'Hai bạn đã là bạn bè.' : `Đã gửi lời mời kết bạn cho ${member.display_name}.`);
+    } catch (failure) {
+      if (controller.current === call) setNotice(failure instanceof Error ? failure.message : 'Không thể gửi lời mời.');
+    } finally {
+      if (generation === roomGeneration.current) setSendingInvite(false);
+    }
+  }
+
   async function manageRoom(change: boolean | { member: Participant; action: ModerationAction }) {
     const call = controller.current;
     if (!call || !session || moderationBusy) return;
@@ -410,6 +435,9 @@ export function MeetingRoomPage() {
         onCaption={shareCaption} />
       </div>
       <aside className="room-sidebar" aria-label="Thông tin phòng"><section><h2><Icon name="groups" /> Trong phòng <span>{participants.length}/6</span></h2>
+        <Link to="/ban-be" target="_blank" rel="noopener" className="rooms-button secondary room-lock-button">
+          <Icon name="group" />Bạn bè <span className="sr-only">(mở tab mới)</span>
+        </Link>
         {self?.is_host && snapshot.room.visibility === 'private' && <div className="room-admissions">
           <h3>Phòng chờ</h3>
           <p role="status">{snapshot.admissions?.length ? `${snapshot.admissions.length} yêu cầu tham gia` : 'Chưa có yêu cầu tham gia.'}</p>
@@ -432,6 +460,13 @@ export function MeetingRoomPage() {
             <span>{member.display_name}<small>{member.id === snapshot.self_id && 'Bạn · '}{member.is_host ? 'Trưởng phòng' : 'Thành viên'}{member.microphone_locked && ' · Micro đã khóa'}</small></span>
             {(member.id === snapshot.self_id ? flags.hand_raised : member.hand_raised) && <Icon name="front_hand" className="room-hand-icon" />}
           </button>
+          {member.id !== snapshot.self_id && <div className="room-member-actions">
+            {friendInvites[member.id] === 'accepted' ?
+              <Link to="/ban-be" target="_blank" rel="noopener" className="rooms-button secondary">Nhắn tin <span className="sr-only">(mở tab mới)</span></Link> :
+              <button type="button" className="rooms-button secondary" disabled={sendingInvite || friendInvites[member.id] === 'pending'}
+                aria-label={friendInvites[member.id] === 'pending' ? `Đã gửi lời mời cho ${member.display_name}` : `Kết bạn với ${member.display_name}`}
+                onClick={() => void inviteFriend(member)}>{friendInvites[member.id] === 'pending' ? 'Đã gửi lời mời' : 'Kết bạn'}</button>}
+          </div>}
           {self?.is_host && member.id !== snapshot.self_id && <div className="room-member-actions">
             <button type="button" className="rooms-button secondary" disabled={moderationBusy}
               aria-label={`${member.microphone_locked ? 'Cho phép bật micro cho' : 'Tắt và khóa micro của'} ${member.display_name}`}
