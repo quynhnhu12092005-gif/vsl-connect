@@ -91,8 +91,6 @@ def start_flow(purpose: str, user_id: int | None = None, admin_origin: bool = Fa
 def start(request: Request, return_to: str = 'login'):
     if return_to not in ('login', 'admin'):
         raise HTTPException(status_code=400, detail='Trang đích không hợp lệ.')
-    if not mail_configured():
-        raise HTTPException(status_code=503, detail='Máy chủ chưa cấu hình gửi mã qua email.')
     return start_flow(return_to, admin_origin=is_admin_host(request))
 
 
@@ -131,6 +129,10 @@ def unlink(request: Request, user: CurrentUser, db: Db, payload: UnlinkInput | N
 def set_pending_cookie(response, token):
     response.set_cookie(codes.COOKIE, token, max_age=600, httponly=True, secure=secure_cookie(), samesite='lax', path=codes.COOKIE_PATH)
     response.headers['Cache-Control'] = 'no-store'
+
+
+def set_session_cookie(response, session: str):
+    response.set_cookie(SESSION_COOKIE, session, max_age=28800, httponly=True, secure=secure_cookie(), samesite='lax', path='/')
 
 
 def pending_challenge(request, db, require_csrf=False):
@@ -213,7 +215,7 @@ def verify_pending(payload: VerificationInput, request: Request, db: Db):
         raise HTTPException(status_code=409, detail='Thông tin liên kết đã thay đổi. Hãy thử lại.') from exc
     session, csrf = create_session(user.id, user.password_hash)
     response = JSONResponse(AuthSessionOut(user=user, csrf_token=csrf).model_dump(mode='json'))
-    response.set_cookie(SESSION_COOKIE, session, max_age=28800, httponly=True, secure=secure_cookie(), samesite='lax', path='/')
+    set_session_cookie(response, session)
     response.delete_cookie(codes.COOKIE, path=codes.COOKIE_PATH)
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -276,13 +278,18 @@ def callback(request: Request, db: Db, state: str = '', code: str = '', error: s
             if user.id != payload['user_id'] or (existing_google and existing_google.id != user.id) or (email_owner and email_owner.id != user.id):
                 return finish('conflict')
         elif existing_google:
-            user = existing_google
+            session, _ = create_session(existing_google.id, existing_google.password_hash)
+            response = finish()
+            set_session_cookie(response, session)
+            return response
         else:
             user = db.scalar(select(User).where(User.email == email))
             if user and user.google_sub and user.google_sub != claims['sub']:
                 return finish('conflict')
         name = claims.get('name')
         stage = 'email'
+        if not mail_configured():
+            return finish('email_unavailable')
         token = codes.issue(db, 'google_link' if purpose == 'link' else 'google_login', user.email if user else email,
             {'google_sub': claims['sub'], 'google_email': email, 'name': name.strip()[:120] if isinstance(name, str) and name.strip() else email[:120]}, user, email)
         response = finish(pending=True)

@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { EmptyState, LoadState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
 import { ThemeIcon } from '../components/ui/ThemeIcon';
 import { Pagination } from '../components/ui/Pagination';
-import { type Course, useApi } from '../services/api';
+import { SearchAutocomplete } from '../components/ui/SearchAutocomplete';
+import { type Course, useApi, useDebouncedSearch } from '../services/api';
 import { useAdminResource, type AuthSession } from '../services/adminApi';
 import { ProgressSummary, SaveLoginLink } from '../features/learning/Progress';
 import './learning.css';
 
 const PAGE_SIZE = 20;
+const firstPage = `/api/v1/courses?limit=${PAGE_SIZE}&offset=0`;
 
 const courseIcons = ['school', 'forum', 'menu_book', 'layers', 'videocam', 'handshake'];
 const sideNavigation = [
@@ -23,16 +25,24 @@ function scrollToSection(target: string) {
 }
 
 export function LearningPathPage() {
+  const navigate = useNavigate();
   const { data: session, loading: checkingSession } = useAdminResource<AuthSession>('/auth/me');
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const [difficulty, setDifficulty] = useState('');
-  const { data: courses, loading, error, retry } = useApi<Course[]>(`/api/v1/courses?limit=${PAGE_SIZE}&offset=${offset}`);
-  const levels = useMemo(() => [...new Set((courses ?? []).map((course) => course.difficulty).filter(Boolean))], [courses]);
-  const visibleCourses = useMemo(() => (courses ?? []).filter((course) => {
-    const haystack = `${course.title} ${course.description} ${course.difficulty}`.toLocaleLowerCase('vi-VN');
-    return haystack.includes(search.trim().toLocaleLowerCase('vi-VN')) && (!difficulty || course.difficulty === difficulty);
-  }), [courses, difficulty, search]);
+  const query = useDebouncedSearch(search);
+  const isFirstPage = !query && !difficulty && offset === 0;
+  const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+  if (query) params.set('q', query);
+  if (difficulty) params.set('difficulty', difficulty);
+  const initial = useApi<Course[]>(firstPage);
+  const results = useApi<Course[]>(isFirstPage ? null : `/api/v1/courses?${params}`);
+  const { data: courses, loading, error, retry } = isFirstPage ? initial : results;
+  const levels = useMemo(() => [...new Set((initial.data ?? []).map(course => course.difficulty).filter(Boolean))], [initial.data]);
+  const visibleCourses = courses ?? [];
+  const suggestions = query && query === search.trim()
+    ? visibleCourses.slice(0, 6).map(course => ({ id: course.slug, label: course.title, detail: course.difficulty }))
+    : [];
 
   return (
     <div id="learning-overview" className="learning-page overflow-hidden bg-surface-card pb-14 dark:bg-slate-950 sm:pb-18">
@@ -59,7 +69,17 @@ export function LearningPathPage() {
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div><p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">Học theo từng bước</p><h2 id="course-list-title" className="mt-1 text-3xl font-semibold tracking-[0.01em] text-slate-950 dark:text-white">Danh sách khóa học</h2></div>
               <div className="learning-filters flex w-full gap-2 sm:w-auto">
-                <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-surface-card px-3 shadow-sm focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-900 sm:w-72"><Icon name="search" className="text-[20px] text-slate-500 dark:text-slate-400" /><input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-slate-500" placeholder="Tìm khóa học..." aria-label="Tìm khóa học" /></label>
+                <SearchAutocomplete
+                  value={search}
+                  onChange={(value) => { setSearch(value); setOffset(0); }}
+                  onSelect={({ id }) => navigate(`/lo-trinh-hoc-tap/${encodeURIComponent(id)}`)}
+                  suggestions={suggestions}
+                  label="Tìm khóa học"
+                  placeholder="Tìm khóa học..."
+                  className="learning-search flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-outline-variant bg-surface-card px-3 shadow-sm focus-within:ring-2 focus-within:ring-primary dark:bg-slate-900 sm:w-72"
+                  inputClassName="min-w-0 flex-1 bg-transparent text-sm text-on-surface focus:outline-none"
+                  leading={<Icon name="search" className="text-[20px] text-on-surface-variant" />}
+                />
                 <label className="relative inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-surface-card text-slate-600 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"><Icon name="filter_list" className="pointer-events-none ml-3 text-[20px]" /><select aria-label="Lọc theo trình độ" value={difficulty} onChange={(event) => { setDifficulty(event.target.value); setOffset(0); }} className="h-full max-w-28 appearance-none bg-transparent py-2 pl-2 pr-8 text-sm font-semibold focus:outline-none"><option value="">Tất cả</option>{levels.map((level) => <option key={level} value={level}>{level}</option>)}</select><Icon name="keyboard_arrow_down" className="pointer-events-none absolute right-2 text-[18px]" /></label>
               </div>
             </div>

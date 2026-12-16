@@ -100,7 +100,7 @@ export function GoogleAction({ mode, csrfToken, className = '', label: customLab
     }
   }
 
-  const configured = data?.configured === true;
+  const configured = (mode === 'link' ? data?.configured : data?.oauth_configured) === true;
   const label = mode === 'link'
     ? 'Liên kết tài khoản Google'
     : mode === 'admin'

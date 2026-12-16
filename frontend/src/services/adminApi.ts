@@ -104,14 +104,14 @@ export async function apiRequest<T>(path: string, { method = 'GET', body, csrfTo
   return payload as T;
 }
 
-export const getSession = () => apiRequest<AuthSession>('/auth/me');
+export const getSession = (signal?: AbortSignal) => apiRequest<AuthSession>('/auth/me', { signal });
 export async function login(email: string, password: string) {
   const session = await apiRequest<AuthSession>('/auth/login', { method: 'POST', body: { email, password } });
   notifySessionChanged(session);
   return session;
 }
 export const register = (display_name: string, email: string, password: string) => apiRequest<RegistrationChallenge>('/auth/register', { method: 'POST', body: { display_name, email, password } });
-export const getRegistrationPending = () => apiRequest<RegistrationChallenge>('/auth/register/pending');
+export const getRegistrationPending = (signal?: AbortSignal) => apiRequest<RegistrationChallenge>('/auth/register/pending', { signal });
 export const resendRegistrationCode = (csrfToken: string) => apiRequest<RegistrationChallenge>('/auth/register/resend', { method: 'POST', csrfToken });
 export const cancelRegistration = (csrfToken: string) => apiRequest<{ detail: string }>('/auth/register/cancel', { method: 'POST', csrfToken });
 export async function verifyRegistration(code: string, csrfToken: string) {

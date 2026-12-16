@@ -129,11 +129,19 @@ def test_public_content_and_pagination(client):
     assert client.get('/health').json() == {'status': 'ok'}
     assert client.get('/health/ready').status_code == 200
     assert [item['slug'] for item in client.get('/api/v1/courses').json()] == ['public']
+    assert [item['slug'] for item in client.get('/api/v1/courses', params={'q': 'khai', 'difficulty': 'Cơ bản', 'limit': 1}).json()] == ['public']
+    assert client.get('/api/v1/courses', params={'q': 'nháp'}).json() == []
+    assert client.get('/api/v1/courses', params={'q': 'khai', 'difficulty': 'Nâng cao'}).json() == []
     assert client.get('/api/v1/courses/draft').status_code == 404
     assert client.get('/api/v1/courses/draft/lessons').status_code == 404
     assert [item['id'] for item in client.get('/api/v1/courses/public/lessons').json()] == [1]
     assert [item['id'] for item in client.get('/api/v1/signs', params={'region': 'Bắc'}).json()] == [1]
     assert [item['id'] for item in client.get('/api/v1/signs', params={'q': 'lỗi'}).json()] == [2]
+    assert [item['id'] for item in client.get('/api/v1/signs', params={'q': 'Chào hỏi', 'limit': 1, 'offset': 1}).json()] == [2]
+    assert [item['id'] for item in client.get('/api/v1/signs', params={'q': 'Bắc'}).json()] == [1]
+    assert client.get('/api/v1/signs/topics').json() == ['Chào hỏi']
+    assert [item['id'] for item in client.get('/api/v1/signs', params={'topic': 'Chào hỏi', 'q': 'lỗi', 'limit': 6}).json()] == [2]
+    assert client.get('/api/v1/signs', params={'topic': 'Khác'}).json() == []
     assert client.get('/api/v1/signs/3').status_code == 404
     assert len(client.get('/api/v1/signs', params={'limit': 1, 'offset': 1}).json()) == 1
     assert client.get('/api/v1/signs', params={'limit': 101}).status_code == 422
@@ -374,7 +382,14 @@ def test_google_new_user_and_state_validation(client, google_config, monkeypatch
     assert len(google_config) == 1
     assert client.get('/api/v1/auth/me').status_code == 200
     assert client.get('/api/v1/admin/overview').status_code == 403
-    assert start_google(client)
+    csrf = client.get('/api/v1/auth/me').json()['csrf_token']
+    assert client.post('/api/v1/auth/logout', headers={'X-CSRF-Token': csrf}).status_code == 204
+    monkeypatch.setattr('app.google_auth.mail_configured', lambda: False)
+    state = start_google(client)
+    response = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'returning-code'}, follow_redirects=False)
+    assert response.headers['location'] == '/dang-nhap?google_success=1'
+    assert len(google_config) == 1
+    assert client.get('/api/v1/auth/me').json()['user']['email'] == 'new-google@example.com'
 
 
 def test_google_existing_email_requires_explicit_link(client, google_config, monkeypatch):
@@ -394,10 +409,11 @@ def test_google_existing_email_requires_explicit_link(client, google_config, mon
     assert confirm_google(client, google_config).status_code == 200
     assert client.get('/api/v1/auth/me').json()['user']['is_google_linked'] is True
     assert client.post('/api/v1/auth/logout', headers={'X-CSRF-Token': client.get('/api/v1/auth/me').json()['csrf_token']}).status_code == 204
+    sent_count = len(google_config)
     state = start_google(client, '/api/v1/auth/google/start?return_to=admin')
-    client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
-    assert client.get('/api/v1/auth/me').status_code == 401
-    assert confirm_google(client, google_config).status_code == 200
+    response = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
+    assert response.headers['location'] == '/admin?google_success=1'
+    assert len(google_config) == sent_count
     assert client.get('/api/v1/admin/overview').status_code == 200
 
 
@@ -455,9 +471,8 @@ def test_google_admin_host_uses_its_own_callback_and_session(client, google_conf
         params = parse_qs(urlparse(response.json()['url']).query)
         assert params['redirect_uri'] == ['http://127.0.0.1:8080/api/v1/auth/google/callback']
         callback = admin_client.get('/api/v1/auth/google/callback', params={'state': params['state'][0], 'code': 'test-code'}, follow_redirects=False)
-        assert callback.headers['location'] == '/?google_pending=1'
-        assert admin_client.get('/api/v1/auth/me').status_code == 401
-        assert confirm_google(admin_client, google_config).status_code == 200
+        assert callback.headers['location'] == '/?google_success=1'
+        assert not google_config
         assert calls == [True]
         assert admin_client.get('/api/v1/admin/overview').status_code == 200
         assert client.get('/api/v1/auth/me').status_code == 401

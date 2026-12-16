@@ -5,9 +5,9 @@
 - Đăng ký không tạo tài khoản ngay. Hệ thống gửi mã sáu chữ số tới email đã nhập; chỉ sau khi nhập đúng mã trong 10 phút, tài khoản mới được tạo và đăng nhập. Email đã tồn tại trả về lỗi rõ ràng, không thay mật khẩu hay ghi đè tài khoản cũ.
 - Người đã đăng nhập có thể sửa tên hiển thị, giới tính (không bắt buộc) và số điện thoại (không bắt buộc). Số điện thoại được chuẩn hóa, gồm 8–15 chữ số và có thể có dấu `+` đầu tiên. Email đăng nhập và vai trò không thể sửa từ API hồ sơ cá nhân.
 - Đổi mật khẩu cần mật khẩu hiện tại hoặc mã gửi đến email tài khoản. Mật khẩu mới có 12–128 ký tự. Sau khi đổi, các cookie phiên cũ không còn hợp lệ; trình duyệt hiện tại nhận phiên và CSRF token mới.
-- Google OAuth tiếp tục dùng authorization code, PKCE, state và nonce. Sau callback, chưa tạo tài khoản mới, chưa đăng nhập và chưa thay liên kết: trình duyệt được chuyển đến màn hình nhập mã.
+- Google OAuth dùng authorization code, PKCE, state và nonce. Với định danh Google đã liên kết, callback tạo phiên đăng nhập ngay sau khi xác minh Google. Luồng đăng nhập Google lần đầu chuyển đến màn hình nhập mã.
 - Mỗi tài khoản VSL chỉ giữ một `google_sub`, và mỗi tài khoản Google cũng chỉ liên kết được một tài khoản VSL. Liên kết một Google khác cần hủy liên kết cũ trước.
-- Đăng nhập Google cũng cần mã email. Khi liên kết/đổi sang Google có email khác email tài khoản, phải nhập hai mã độc lập, gửi đến hai địa chỉ. Tài khoản Google đã thuộc người khác không thể chuyển sang người dùng hiện tại.
+- Đăng nhập lại bằng Google đã liên kết dựa trên `google_sub`. Khi liên kết/đổi sang Google có email khác email tài khoản, phải nhập hai mã độc lập, gửi đến hai địa chỉ. Tài khoản Google đã thuộc người khác không thể chuyển sang người dùng hiện tại.
 - Hủy liên kết cần mật khẩu hiện tại và mã email. Người dùng Google mới chưa có mật khẩu phải đặt mật khẩu bằng mã email trước, để giữ phương thức đăng nhập dự phòng. Tài khoản Google từ phiên bản cũ vẫn có thể đặt lại mật khẩu qua email trong trang tài khoản nếu không biết mật khẩu hiện tại.
 
 ## Cấu hình SMTP tùy chỉnh và Google
@@ -27,7 +27,7 @@ SMTP_PASSWORD=your-brevo-smtp-key
 SMTP_FROM=verified-sender@your-domain.example
 ```
 
-Nhà cung cấp phải cho phép địa chỉ người gửi `SMTP_FROM`. Dùng `SMTP_SECURITY=ssl` và cổng nhà cung cấp chỉ định (thường 465) nếu cần TLS ngay từ đầu; `starttls` thường dùng cổng 587. Kết nối kiểm tra chứng chỉ TLS. Máy chủ không có chế độ gửi mã ra console, bỏ qua OTP hoặc gửi SMTP không mã hóa. Khi thiếu cấu hình, nút Google bị vô hiệu hóa và yêu cầu mã trả lỗi rõ ràng; sửa hồ sơ và đổi mật khẩu bằng mật khẩu hiện tại vẫn dùng được.
+Nhà cung cấp phải cho phép địa chỉ người gửi `SMTP_FROM`. Dùng `SMTP_SECURITY=ssl` và cổng nhà cung cấp chỉ định (thường 465) nếu cần TLS ngay từ đầu. `starttls` thường dùng cổng 587. Kết nối kiểm tra chứng chỉ TLS. Khi thiếu cấu hình SMTP, người dùng vẫn có thể đăng nhập bằng Google đã liên kết. Đăng nhập Google lần đầu báo lỗi gửi mã và nút liên kết Google trong phần tài khoản bị vô hiệu hóa.
 
 Đăng ký cả hai callback chính xác trong Google Cloud OAuth client. Bản triển khai HTTPS phải đổi callback, thiết lập `AUTH_COOKIE_SECURE=true` và dùng địa chỉ miền thật. Sau khi thay `.env`:
 
@@ -53,7 +53,7 @@ Giới hạn thử mật khẩu được giữ theo tiến trình như giới h�
 
 ## Thông báo giới hạn gửi mã
 
-Hạn mức năm yêu cầu mới/giờ được dùng chung cho đăng nhập Google, liên kết, hủy liên kết và đổi mật khẩu của cùng tài khoản/địa chỉ đích. Mã đã dùng vẫn được tính vào hạn mức gửi. API trả `429` cùng `Retry-After`; callback OAuth chuyển thành `google_error=rate_limited` và thời gian chờ, thay vì báo chung là Google thất bại. Lỗi gửi email và phiên đăng nhập hết hạn cũng có thông báo riêng. Các kiểm thử chỉ sửa thời gian của bản ghi trong cơ sở dữ liệu tạm để kiểm tra cửa sổ hết hạn; không xóa giới hạn hay thay đổi yêu cầu thật của người dùng.
+Hạn mức năm yêu cầu mới/giờ được dùng chung cho các lượt đăng nhập Google cần mã email, liên kết, hủy liên kết và đổi mật khẩu của cùng tài khoản/địa chỉ đích. Mã đã dùng vẫn được tính vào hạn mức gửi. API trả `429` cùng `Retry-After`; callback OAuth chuyển thành `google_error=rate_limited` và thời gian chờ. Lỗi gửi email và phiên đăng nhập hết hạn cũng có thông báo riêng. Các kiểm thử sửa thời gian của bản ghi trong cơ sở dữ liệu tạm để kiểm tra cửa sổ hết hạn.
 
 ## Xác minh
 

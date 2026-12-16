@@ -5,7 +5,7 @@ from typing import Annotated
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -69,9 +69,19 @@ def readiness():
 
 
 @app.get('/api/v1/courses', response_model=list[CourseOut])
-def list_courses(db: Db, limit: Limit = 20, offset: Offset = 0):
-    statement = select(Course).where(Course.is_published.is_(True)).order_by(Course.id).offset(offset).limit(limit)
-    return db.scalars(statement).all()
+def list_courses(db: Db, limit: Limit = 20, offset: Offset = 0,
+                 q: Annotated[str | None, Query(max_length=200)] = None,
+                 difficulty: Annotated[str | None, Query(max_length=40)] = None):
+    statement = select(Course).where(Course.is_published.is_(True))
+    if q:
+        statement = statement.where(or_(
+            Course.title.icontains(q, autoescape=True),
+            Course.description.icontains(q, autoescape=True),
+            Course.difficulty.icontains(q, autoescape=True),
+        ))
+    if difficulty:
+        statement = statement.where(Course.difficulty == difficulty)
+    return db.scalars(statement.order_by(Course.id).offset(offset).limit(limit)).all()
 
 
 @app.get('/api/v1/courses/{slug}', response_model=CourseOut)
@@ -92,13 +102,33 @@ def list_lessons(slug: str, db: Db, limit: Limit = 20, offset: Offset = 0):
 
 
 @app.get('/api/v1/signs', response_model=list[SignOut])
-def list_signs(db: Db, q: Annotated[str | None, Query(max_length=200)] = None, region: Annotated[str | None, Query(max_length=120)] = None, limit: Limit = 20, offset: Offset = 0):
+def list_signs(db: Db, q: Annotated[str | None, Query(max_length=200)] = None,
+               region: Annotated[str | None, Query(max_length=120)] = None,
+               limit: Limit = 20, offset: Offset = 0,
+               topic: Annotated[str | None, Query(max_length=120)] = None):
     statement = select(Sign).where(Sign.is_published.is_(True))
     if q:
-        statement = statement.where(Sign.label.icontains(q, autoescape=True))
+        statement = statement.where(or_(
+            Sign.label.icontains(q, autoescape=True),
+            Sign.topic.icontains(q, autoescape=True),
+            Sign.region.icontains(q, autoescape=True),
+        ))
     if region:
         statement = statement.where(Sign.region == region)
+    if topic:
+        statement = statement.where(Sign.topic == topic)
     return db.scalars(statement.order_by(Sign.id).offset(offset).limit(limit)).all()
+
+
+@app.get('/api/v1/signs/topics', response_model=list[str])
+def list_sign_topics(db: Db):
+    statement = (
+        select(Sign.topic)
+        .where(Sign.is_published.is_(True), Sign.topic != '')
+        .distinct()
+        .order_by(Sign.topic)
+    )
+    return db.scalars(statement).all()
 
 
 @app.get('/api/v1/signs/{sign_id}', response_model=SignOut)

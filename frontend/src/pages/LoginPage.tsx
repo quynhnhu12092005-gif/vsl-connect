@@ -1,12 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { takeRoomReturn } from '../features/rooms/roomApi';
 import { takeLearningReturn } from '../features/learning/Progress';
-import { GoogleAction, GoogleError, GoogleSuccess } from '../components/auth/GoogleActions';
+import { GoogleAction, GoogleError } from '../components/auth/GoogleActions';
 import { AccountProfile } from '../features/account/AccountProfile';
 import { GoogleVerification } from '../features/account/GoogleVerification';
 import {
-  ApiError,
   type AuthSession,
   type RegistrationChallenge,
   cancelRegistration,
@@ -24,7 +23,7 @@ export function LoginPage() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [googlePending, setGooglePending] = useState(() => new URLSearchParams(window.location.search).get('google_pending') === '1');
   const [registrationChallenge, setRegistrationChallenge] = useState<RegistrationChallenge | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialLookup = useRef<AbortController | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -44,24 +43,25 @@ export function LoginPage() {
   }, [session, googlePending, navigate]);
 
   useEffect(() => {
-    getSession()
-      .then(setSession)
-      .catch((err: unknown) => {
-        if (!(err instanceof ApiError && err.status === 401)) {
-          setError('Không thể kiểm tra phiên đăng nhập.');
-        }
+    const lookup = new AbortController();
+    initialLookup.current = lookup;
+    const { signal } = lookup;
+
+    // The form stays available if a background lookup fails or finds no session.
+    void getSession(signal)
+      .then((current) => {
+        if (!signal.aborted) setSession(current);
       })
-      .finally(() => setLoading(false));
-    getRegistrationPending()
+      .catch(() => {});
+    void getRegistrationPending(signal)
       .then((challenge) => {
+        if (signal.aborted) return;
         setRegistrationChallenge(challenge);
         setRegistering(false);
       })
-      .catch((err: unknown) => {
-        if (!(err instanceof ApiError && err.status === 400)) {
-          setError(err instanceof Error ? err.message : 'Không thể kiểm tra yêu cầu xác thực email.');
-        }
-      });
+      .catch(() => {});
+
+    return () => lookup.abort();
   }, []);
 
   useEffect(() => {
@@ -90,11 +90,13 @@ export function LoginPage() {
           setError('Mật khẩu xác nhận không khớp.');
           return;
         }
+        initialLookup.current?.abort();
         const challenge = await register(displayName.trim(), email, password);
         setRegistrationChallenge(challenge);
         setRegistering(false);
         setConfirmPassword('');
       } else {
+        initialLookup.current?.abort();
         setSession(await login(email, password));
         setSuccess('');
       }
@@ -111,6 +113,7 @@ export function LoginPage() {
     if (!registrationChallenge) return;
     setBusy(true);
     setError('');
+    initialLookup.current?.abort();
     try {
       const updated = await verifyRegistration(verificationCode, registrationChallenge.csrf_token);
       setSession(updated);
@@ -157,6 +160,7 @@ export function LoginPage() {
 
   async function signOut() {
     if (!session) return;
+    initialLookup.current?.abort();
     try {
       await logout(session.csrf_token);
       setSession(null);
@@ -165,15 +169,15 @@ export function LoginPage() {
     }
   }
 
-  if (loading) {
-    return (
-      <div role="status" className="mx-auto max-w-md p-12 text-center text-body-md text-on-surface-variant">
-        Đang kiểm tra phiên đăng nhập...
-      </div>
-    );
-  }
-
-  if (googlePending) return <div className="mx-auto max-w-xl px-5 py-10"><GoogleVerification onVerified={updated => { setSession(updated); setGooglePending(false); }} onCancel={() => setGooglePending(false)} /></div>;
+  if (googlePending) return (
+    <div className="mx-auto max-w-xl px-5 py-10">
+      <GoogleVerification onVerified={updated => {
+        initialLookup.current?.abort();
+        setSession(updated);
+        setGooglePending(false);
+      }} onCancel={() => setGooglePending(false)} />
+    </div>
+  );
   if (session) return <AccountProfile session={session} onSessionChange={setSession} onSignOut={signOut} error={error} />;
   if (registrationChallenge) return (
     <div className="mx-auto max-w-md px-4 py-12">
@@ -206,7 +210,6 @@ export function LoginPage() {
     <div className="mx-auto max-w-md px-4 py-12">
       <section className="rounded-3xl border border-surface-container bg-surface-container-lowest p-6 shadow-lift sm:p-8">
         <h1 className="text-headline-xl">{registering ? 'Đăng ký tài khoản' : 'Đăng nhập'}</h1>
-        <GoogleSuccess />
         <GoogleError />
         {error && <p role="alert" className="mt-4 rounded-xl bg-error-container p-3 text-body-sm text-error">{error}</p>}
         {success && <p role="status" className="mt-4 rounded-xl bg-secondary-container p-3 text-body-sm text-on-secondary-container">{success}</p>}

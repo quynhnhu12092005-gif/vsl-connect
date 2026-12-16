@@ -143,11 +143,17 @@ def test_link_collision_and_credentials_changed(client, google_config, monkeypat
         assert db.get(User, 2).google_sub is None
 
 
-def test_missing_email_configuration_fails_closed(client, monkeypatch):
+def test_missing_email_configuration_fails_closed_for_new_google_users(client, google_config, monkeypatch):
     monkeypatch.setenv('SMTP_HOST', '')
+    monkeypatch.setattr('app.google_auth.mail_configured', lambda: False)
+    monkeypatch.setattr('app.profile.mail_configured', lambda: False)
+    response = oauth(client, monkeypatch)
+    assert 'google_error=email_unavailable' in response.headers['location']
+    assert client.get('/api/v1/auth/me').status_code == 401
+    assert not google_config
     headers = login(client)
     assert client.post('/api/v1/profile/password/code', headers=headers).status_code == 503
-    assert client.get('/api/v1/auth/google/start').status_code == 503
+    assert client.post('/api/v1/auth/google/link', headers=headers).status_code == 503
     assert client.get('/api/v1/auth/google/status').json()['configured'] is False
 
 

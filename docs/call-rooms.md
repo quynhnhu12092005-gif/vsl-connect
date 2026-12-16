@@ -2,7 +2,7 @@
 
 ## Chức năng
 
-Mở **Phòng gọi video** trên thanh menu chính (`/phong-goi-video`) sau khi đăng nhập để tạo phòng công khai hoặc riêng tư. Phần tạo, tìm và danh sách phòng nằm ở trang riêng; trang **Công cụ giao tiếp** giữ từ vựng và chuyển văn bản thành giọng nói. Phòng có tối đa **6 tài khoản**, tham gia bằng mã 10 ký tự hoặc link `/phong-goi-video/{code}`. Link mời cũ `/giao-tiep/phong/{code}` vẫn chuyển tới đúng phòng. Người dùng vào phòng công khai trực tiếp nếu còn chỗ và phòng đang mở. Phòng riêng tư ẩn khỏi danh sách. Mã và link của phòng riêng tư cho phép gửi yêu cầu để trưởng phòng duyệt trong mục **Phòng chờ**. Sau khi được duyệt, người dùng nhấn **Vào phòng** để tham gia. Yêu cầu chờ hết hạn sau 5 phút. Không có chat, ghi hình hay tải video cuộc gọi lên Cloudinary.
+Mở **Phòng gọi video** trên thanh menu chính (`/phong-goi-video`) sau khi đăng nhập để tạo phòng công khai hoặc riêng tư. Phần tạo, tìm và danh sách phòng nằm ở trang riêng; trang **Công cụ giao tiếp** giữ từ vựng và chuyển văn bản thành giọng nói. Phòng có tối đa **6 tài khoản**, tham gia bằng mã 10 ký tự hoặc link `/phong-goi-video/{code}`. Link mời cũ `/giao-tiep/phong/{code}` vẫn chuyển tới đúng phòng. Người dùng vào phòng công khai trực tiếp nếu còn chỗ và phòng đang mở. Phòng riêng tư ẩn khỏi danh sách. Mã và link của phòng riêng tư cho phép gửi yêu cầu để trưởng phòng duyệt trong mục **Phòng chờ**. Sau khi trưởng phòng duyệt, người đang chờ tự động vào cuộc gọi với tùy chọn camera và micro đã chọn. Yêu cầu chờ hết hạn sau 5 phút. Không có chat, ghi hình hay tải video cuộc gọi lên Cloudinary.
 
 Trong mục **Lời mời của bạn**, bạn bè có thể quét mã QR bằng camera điện thoại để mở cùng link mời. Với phòng riêng tư, người quét vẫn gửi yêu cầu để trưởng phòng duyệt.
 
