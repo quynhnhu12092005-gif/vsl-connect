@@ -1,4 +1,4 @@
-import { useId, useState, type RefObject } from 'react';
+import { useId, type RefObject } from 'react';
 import { Icon } from '../../components/ui/Icon';
 import type { RoomCaption } from './captions';
 import { SignCaptions, SpeechCaptions } from './RoomCaptionSources';
@@ -6,13 +6,15 @@ import type { Participant } from './roomApi';
 
 export type CaptionLine = RoomCaption & { senderId: string; id: number; expires: number };
 
-export function RoomCaptions({ lines, participants, selfId, audioTrack, videoTrack, video, speech, sign, onSpeech, onSign, onCaption }: {
+export function RoomCaptions({ lines, participants, selfId, audioTrack, videoTrack, video, show, onToggle, speech, sign, onSpeech, onSign, onCaption }: {
   lines: CaptionLine[];
   participants: Participant[];
   selfId: string;
   audioTrack?: MediaStreamTrack;
   videoTrack?: MediaStreamTrack;
   video: RefObject<HTMLVideoElement>;
+  show: boolean;
+  onToggle: () => void;
   speech: boolean;
   sign: boolean;
   onSpeech: () => void;
@@ -21,12 +23,11 @@ export function RoomCaptions({ lines, participants, selfId, audioTrack, videoTra
 }) {
   const title = useId();
   const help = useId();
-  const [show, setShow] = useState(true);
   const visible = lines.filter(line => participants.some(member => member.id === line.senderId));
   return <section className="room-captions" aria-labelledby={title}>
     <div className="room-captions-header">
       <h2 id={title}><Icon name="subtitles" /> Phụ đề trực tiếp</h2>
-      <button type="button" className="room-caption-button" onClick={() => setShow(value => !value)}>
+      <button type="button" className="room-caption-button" onClick={onToggle}>
         {show ? 'Ẩn phụ đề' : 'Hiện phụ đề'}
       </button>
     </div>

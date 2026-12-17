@@ -41,7 +41,7 @@ def is_admin_host(request: Request) -> bool:
     login_uri = os.getenv('GOOGLE_REDIRECT_URI', DEFAULT_REDIRECT_URI).strip()
     admin_host = urlparse(admin_uri).hostname
     # A shared production domain uses the signed flow purpose to select /admin
-    # or /dang-nhap. Only a dedicated admin host has its admin UI at /.
+    # or a learner account route. Only a dedicated admin host has its admin UI at /.
     return bool(admin_host and admin_host != urlparse(login_uri).hostname
                 and request.url.hostname == admin_host)
 
@@ -245,7 +245,7 @@ def callback(request: Request, db: Db, state: str = '', code: str = '', error: s
     payload = read_oauth_state(request.cookies.get(STATE_COOKIE))
     purpose = payload.get('purpose') if payload else None
     admin_origin = is_admin_host(request)
-    destination = '/' if admin_origin else ('/admin' if purpose == 'admin' else '/dang-nhap')
+    destination = '/' if admin_origin else {'admin': '/admin', 'link': '/tai-khoan'}.get(purpose, '/dang-nhap')
 
     def finish(error_code: str | None = None, pending: bool = False, retry_after: str | None = None, *, clear_state: bool = True):
         query = f'?google_error={error_code}' if error_code else '?google_pending=1' if pending else '?google_success=1'

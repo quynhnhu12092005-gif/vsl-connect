@@ -4,7 +4,7 @@ import { EmptyState, LoadState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
 import { ThemeIcon } from '../components/ui/ThemeIcon';
 import { Pagination } from '../components/ui/Pagination';
-import { SearchAutocomplete } from '../components/ui/SearchAutocomplete';
+import { collectSuggestions, SearchAutocomplete } from '../components/ui/SearchAutocomplete';
 import { type Course, useApi, useDebouncedSearch } from '../services/api';
 import { useAdminResource, type AuthSession } from '../services/adminApi';
 import { ProgressSummary, SaveLoginLink } from '../features/learning/Progress';
@@ -40,9 +40,10 @@ export function LearningPathPage() {
   const { data: courses, loading, error, retry } = isFirstPage ? initial : results;
   const levels = useMemo(() => [...new Set((initial.data ?? []).map(course => course.difficulty).filter(Boolean))], [initial.data]);
   const visibleCourses = courses ?? [];
-  const suggestions = query && query === search.trim()
-    ? visibleCourses.slice(0, 6).map(course => ({ id: course.slug, label: course.title, detail: course.difficulty }))
-    : [];
+  const availableCourses = (initial.data ?? []).filter(course => !difficulty || course.difficulty === difficulty);
+  const suggestions = collectSuggestions(search, availableCourses, query === search.trim() ? visibleCourses : [],
+    course => `${course.title} ${course.description} ${course.difficulty}`)
+    .map(course => ({ id: course.slug, label: course.title, detail: course.difficulty }));
 
   return (
     <div id="learning-overview" className="learning-page overflow-hidden bg-surface-card pb-14 dark:bg-slate-950 sm:pb-18">

@@ -1,16 +1,15 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { takeRoomReturn } from '../features/rooms/roomApi';
 import { takeLearningReturn } from '../features/learning/Progress';
 import { GoogleAction, GoogleError } from '../components/auth/GoogleActions';
+import type { SiteSession } from '../components/layout/AppShell';
 import { AccountProfile } from '../features/account/AccountProfile';
 import { GoogleVerification } from '../features/account/GoogleVerification';
 import {
-  type AuthSession,
   type RegistrationChallenge,
   cancelRegistration,
   getRegistrationPending,
-  getSession,
   login,
   logout,
   register,
@@ -18,12 +17,15 @@ import {
   verifyRegistration,
 } from '../services/adminApi';
 
-export function LoginPage() {
+export function LoginPage({ profile = false }: { profile?: boolean }) {
   const navigate = useNavigate();
-  const [session, setSession] = useState<AuthSession | null>(null);
+  const { search } = useLocation();
+  const { session, loading, setSession } = useOutletContext<SiteSession>();
+  const hasSession = session !== null;
   const [googlePending, setGooglePending] = useState(() => new URLSearchParams(window.location.search).get('google_pending') === '1');
   const [registrationChallenge, setRegistrationChallenge] = useState<RegistrationChallenge | null>(null);
   const initialLookup = useRef<AbortController | null>(null);
+  const redirected = useRef(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -35,24 +37,18 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (session && !googlePending) {
-      const roomDestination = takeRoomReturn();
-      const destination = takeLearningReturn() ?? roomDestination;
-      if (destination) navigate(destination, { replace: true });
-    }
-  }, [session, googlePending, navigate]);
+    if (profile || !hasSession || googlePending || redirected.current) return;
+    redirected.current = true;
+    const roomDestination = takeRoomReturn();
+    navigate(takeLearningReturn() ?? roomDestination ?? '/', { replace: true });
+  }, [profile, hasSession, googlePending, navigate]);
 
   useEffect(() => {
+    if (profile || hasSession || googlePending) return;
     const lookup = new AbortController();
     initialLookup.current = lookup;
     const { signal } = lookup;
 
-    // The form stays available if a background lookup fails or finds no session.
-    void getSession(signal)
-      .then((current) => {
-        if (!signal.aborted) setSession(current);
-      })
-      .catch(() => {});
     void getRegistrationPending(signal)
       .then((challenge) => {
         if (signal.aborted) return;
@@ -62,7 +58,7 @@ export function LoginPage() {
       .catch(() => {});
 
     return () => lookup.abort();
-  }, []);
+  }, [profile, hasSession, googlePending]);
 
   useEffect(() => {
     if (!registrationChallenge) return;
@@ -119,7 +115,6 @@ export function LoginPage() {
       setSession(updated);
       setRegistrationChallenge(null);
       setVerificationCode('');
-      setSuccess('Đã xác thực email và tạo tài khoản thành công.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể xác thực email.');
     } finally {
@@ -178,7 +173,9 @@ export function LoginPage() {
       }} onCancel={() => setGooglePending(false)} />
     </div>
   );
-  if (session) return <AccountProfile session={session} onSessionChange={setSession} onSignOut={signOut} error={error} />;
+  if (profile && session) return <AccountProfile session={session} onSessionChange={setSession} onSignOut={signOut} error={error} />;
+  if (profile && !loading) return <Navigate to={{ pathname: '/dang-nhap', search }} replace />;
+  if (profile || hasSession || (loading && new URLSearchParams(search).get('google_success') === '1')) return null;
   if (registrationChallenge) return (
     <div className="mx-auto max-w-md px-4 py-12">
       <section className="rounded-3xl border border-surface-container bg-surface-container-lowest p-6 shadow-lift sm:p-8">

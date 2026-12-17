@@ -404,7 +404,7 @@ def test_google_existing_email_requires_explicit_link(client, google_config, mon
     assert client.post('/api/v1/auth/google/link').status_code == 403
     state = start_google(client, '/api/v1/auth/google/link', csrf)
     response = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
-    assert 'google_pending=1' in response.headers['location']
+    assert response.headers['location'] == '/tai-khoan?google_pending=1'
     assert client.get('/api/v1/auth/me').json()['user']['is_google_linked'] is False
     assert confirm_google(client, google_config).status_code == 200
     assert client.get('/api/v1/auth/me').json()['user']['is_google_linked'] is True

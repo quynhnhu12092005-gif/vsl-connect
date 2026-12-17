@@ -10,7 +10,9 @@ Trong danh sách thành viên cuộc gọi, nhấn **Kết bạn** để gửi l
 
 Cả người tạo phòng và người nhận lời mời đều chọn camera và micro trên màn hình chuẩn bị rồi nhấn **Vào phòng**. Hai thiết bị mặc định tắt. Có thể bật/tắt camera, micro, giơ tay, ghim video, xem toàn màn hình và kết nối lại. Khi tắt thiết bị hoặc rời phòng, ứng dụng dừng track camera/micro.
 
-Nhấn **Thu nhỏ video** khi một thành viên đang phát video để mở cửa sổ Picture-in-Picture. Phòng ưu tiên video đã ghim, sau đó chọn một video đang phát. Khi thiết bị và trình duyệt hỗ trợ, cửa sổ nổi có thể tiếp tục hiển thị khi chuyển ứng dụng. Trình duyệt cũng có thể tự mở cửa sổ khi chuyển tab nếu đã cấp quyền tự động. Cửa sổ hiển thị một video. Quay lại phòng để xem phụ đề và dùng các điều khiển cuộc gọi.
+Khi chuyển sang trang khác trong VSL Connect, cuộc gọi tiếp tục ở góc màn hình. Cửa sổ nhỏ có phụ đề, nút mở lại phòng, điều khiển camera/micro và nút rời phòng. Ở chế độ toàn màn hình, dòng phụ đề mới nhất nằm ở mép dưới video nếu người xem bật hiển thị phụ đề.
+
+Nút **Thu nhỏ video** mở cửa sổ Picture-in-Picture của trình duyệt khi có video thành viên đang phát. Chế độ này hiển thị video khi chuyển ứng dụng trên thiết bị hỗ trợ. Phụ đề hiển thị trong giao diện VSL Connect, gồm cả cửa sổ nhỏ trong trang và video toàn màn hình.
 
 Người tạo là **trưởng phòng**. Trong mục **Trong phòng**, trưởng phòng có thể khóa người mới vào, tắt và khóa micro của từng thành viên, cho phép họ tự bật lại micro hoặc mời họ ra. Người bị mời ra không thể dùng lại mã hay link để vào cùng phòng bằng tài khoản đó. Các thao tác đến thành viên qua lượt đồng bộ kế tiếp.
 

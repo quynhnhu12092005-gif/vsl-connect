@@ -3,11 +3,16 @@ import { EmptyState, LoadState } from '../components/ui/EmptyState';
 import { FeaturePageBanner } from '../components/ui/FeaturePageBanner';
 import { Icon } from '../components/ui/Icon';
 import { Pagination } from '../components/ui/Pagination';
-import { SearchAutocomplete } from '../components/ui/SearchAutocomplete';
+import { collectSuggestions, SearchAutocomplete } from '../components/ui/SearchAutocomplete';
 import { type Sign, useApi, useDebouncedSearch } from '../services/api';
 import './dictionary.css';
 
 const PAGE_SIZE = 20;
+
+function signListUrl(params: URLSearchParams, topic: string) {
+  if (topic) params.set('topic', topic);
+  return `/api/v1/signs?${params}`;
+}
 
 export function DictionaryPage() {
   const [input, setInput] = useState('');
@@ -16,23 +21,24 @@ export function DictionaryPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [topic, setTopic] = useState('');
   const { data: topics, loading: loadingTopics, error: topicError, retry: retryTopics } = useApi<string[]>('/api/v1/signs/topics');
+  const firstPage = useApi<Sign[]>(signListUrl(new URLSearchParams({ limit: String(PAGE_SIZE), offset: '0' }), topic));
+  const useFirstPage = selectedId === null && !query && offset === 0;
   const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
   if (query) params.set('q', query);
-  if (topic) params.set('topic', topic);
-  const results = useApi<Sign[]>(selectedId === null ? `/api/v1/signs?${params}` : null);
+  const results = useApi<Sign[]>(selectedId === null && !useFirstPage ? signListUrl(params, topic) : null);
   const selected = useApi<Sign>(selectedId === null ? null : `/api/v1/signs/${selectedId}`);
-  const { loading, error, retry } = selectedId === null ? results : selected;
-  const signs = selectedId === null ? results.data : selected.data ? [selected.data] : null;
+  const page = useFirstPage ? firstPage : results;
+  const { loading, error, retry } = selectedId === null ? page : selected;
+  const signs = selectedId === null ? page.data : selected.data ? [selected.data] : null;
   const suggestionQuery = useDebouncedSearch(input);
   const showPageMatches = suggestionQuery === query && offset === 0;
   const suggestionParams = new URLSearchParams({ limit: '6', q: suggestionQuery });
-  if (topic) suggestionParams.set('topic', topic);
-  const { data: matches } = useApi<Sign[]>(suggestionQuery && !showPageMatches
-    ? `/api/v1/signs?${suggestionParams}`
+  const { data: matches } = useApi<Sign[]>(suggestionQuery && suggestionQuery === input.trim() && !showPageMatches
+    ? signListUrl(suggestionParams, topic)
     : null);
-  const suggestions = suggestionQuery === input.trim() && suggestionQuery
-    ? (showPageMatches ? signs : matches) ?? []
-    : [];
+  const remoteMatches = suggestionQuery === input.trim() ? (showPageMatches ? signs : matches) : null;
+  const suggestions = collectSuggestions(input, [...(firstPage.data ?? []), ...(signs ?? [])], remoteMatches ?? [],
+    sign => `${sign.label} ${sign.topic} ${sign.region}`);
   const categories = ['', ...(topics ?? [])];
 
   function searchFor(value: string, signId: number | null = null) {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import vslLogo from '../../assets/vsl-connect-logo-nav.png';
 import { ROOMS_PATH } from '../../features/rooms/roomApi';
-import { useAdminResource, type AuthSession } from '../../services/adminApi';
+import type { AdminUser } from '../../services/adminApi';
 import { ThemeToggle } from '../common/ThemeToggle';
 import { ThemePicker } from '../common/ThemePicker';
 import { UserAvatar } from '../common/UserAvatar';
@@ -20,12 +20,10 @@ const navItems = [
   { label: 'Phòng gọi video', to: ROOMS_PATH, icon: 'videocam' },
 ];
 
-export function TopNav() {
+export function TopNav({ user, inCall }: { user?: AdminUser; inCall: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
-  const { data: session } = useAdminResource<AuthSession>('/auth/me');
-  const user = session?.user;
   const isAdmin = user?.role === 'admin';
   const displayName = user?.display_name || 'Học viên';
   const isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname.toLowerCase());
@@ -47,12 +45,12 @@ export function TopNav() {
 
       <div className="site-header-actions">
         {isAdmin && (isLocal
-          ? <a href={adminUrl.href} className="site-utility" aria-label="Quản trị" title="Quản trị"><Icon name="admin_panel_settings" /></a>
-          : <Link to="/admin" className="site-utility" aria-label="Quản trị" title="Quản trị"><Icon name="admin_panel_settings" /></Link>)}
+          ? <a href={adminUrl.href} target={inCall ? '_blank' : undefined} rel="noopener" className="site-utility" aria-label="Quản trị" title="Quản trị"><Icon name="admin_panel_settings" /></a>
+          : <Link to="/admin" target={inCall ? '_blank' : undefined} rel="noopener" className="site-utility" aria-label="Quản trị" title="Quản trị"><Icon name="admin_panel_settings" /></Link>)}
         <ThemePicker />
         <ThemeToggle />
         {user ? (
-          <Link to="/dang-nhap" aria-label={`Tài khoản ${displayName}`} title={displayName} className="site-utility">
+          <Link to="/tai-khoan" aria-label={`Tài khoản ${displayName}`} title={displayName} className="site-utility">
             <UserAvatar name={displayName} src={user.avatar_url} className="h-8 w-8 text-xs" />
           </Link>
         ) : (

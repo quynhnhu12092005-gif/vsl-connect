@@ -36,7 +36,7 @@ export function useDebouncedSearch(value: string) {
   const query = value.trim();
   const [debounced, setDebounced] = useState(query);
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(query), 250);
+    const timer = window.setTimeout(() => setDebounced(query), 150);
     return () => window.clearTimeout(timer);
   }, [query]);
   return query ? debounced : '';

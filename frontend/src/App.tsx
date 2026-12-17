@@ -8,7 +8,6 @@ import { LessonPage } from './pages/LessonPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { CommunicationPage } from './pages/CommunicationPage';
 import { RoomsPage } from './pages/RoomsPage';
-import { MeetingRoomPage } from './features/rooms/MeetingRoomPage';
 import { FriendsPage } from './features/friends/FriendsPage';
 import { readRoomCode, roomPath, ROOMS_PATH } from './features/rooms/roomApi';
 import { AdminPage } from './pages/AdminPage';
@@ -57,10 +56,11 @@ export default function App() {
         <Route path="on-tap" element={<ReviewPage />} />
         <Route path="giao-tiep" element={<CommunicationPage />} />
         <Route path={ROOMS_PATH} element={<RoomsPage />} />
-        <Route path={`${ROOMS_PATH}/:code`} element={<MeetingRoomPage />} />
+        <Route path={`${ROOMS_PATH}/:code`} />
         <Route path="giao-tiep/phong" element={<LegacyRoomRedirect />} />
         <Route path="giao-tiep/phong/:code" element={<LegacyRoomRedirect />} />
-        <Route path="dang-nhap" element={<LoginPage />} />
+        <Route path="dang-nhap" element={<LoginPage key="login" />} />
+        <Route path="tai-khoan" element={<LoginPage key="profile" profile />} />
         <Route path="ban-be" element={<FriendsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

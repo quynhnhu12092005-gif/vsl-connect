@@ -2,6 +2,22 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 
 export type SearchSuggestion = { id: string | number; label: string; detail?: string };
 
+function normalizeSearch(value: string) {
+  return value.toLocaleLowerCase('vi-VN').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').trim();
+}
+
+export function collectSuggestions<T extends { id: number }>(
+  query: string,
+  available: readonly T[],
+  remote: readonly T[],
+  searchText: (item: T) => string,
+) {
+  const normalized = normalizeSearch(query);
+  if (!normalized) return [];
+  const matches = available.filter(item => normalizeSearch(searchText(item)).includes(normalized));
+  return [...new Map([...matches, ...remote].map(item => [item.id, item])).values()].slice(0, 6);
+}
+
 type Props = {
   value: string;
   onChange: (value: string) => void;
