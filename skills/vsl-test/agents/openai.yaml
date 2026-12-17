@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kiểm thử VSL Connect"
+  short_description: "Chạy kiểm thử và đánh giá hồi quy VSL Connect"
+  default_prompt: "Dùng $vsl-test để kiểm thử các thay đổi hiện tại của VSL Connect, báo lỗi tái hiện được và các phần chưa xác minh."
