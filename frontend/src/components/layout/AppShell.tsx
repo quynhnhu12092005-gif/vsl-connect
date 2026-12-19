@@ -12,6 +12,8 @@ import './themed-shell.css';
 export type SiteSession = {
   session: AuthSession | null;
   loading: boolean;
+  sessionError: string | null;
+  retrySession: () => void;
   setSession: (session: AuthSession | null) => void;
 };
 
@@ -32,14 +34,14 @@ export function AppShell() {
   const displayedRoom = activeRoom ?? requestedRoom;
   const minimized = !!activeRoom && activeRoom !== requestedRoom;
   const { siteTheme } = useTheme();
-  const { data: session, loading, setData: setSession } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session, loading, error: sessionError, refresh: retrySession, setData: setSession } = useAdminResource<AuthSession>('/auth/me');
   return (
     <div className={`site-shell ${pathname === '/' && siteTheme !== 'default' ? 'site-shell--compact-home' : ''} flex min-h-screen flex-col bg-surface-app text-body-md text-on-surface`}>
       {siteTheme !== 'default' && pathname !== '/luyen-tap' && <AnimatedBackdrop />}
       <a href="#main-content" className="sr-only z-[70] rounded-lg bg-brand-500 px-4 py-2 font-semibold text-surface-app focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Bỏ qua điều hướng, đến nội dung</a>
-      <TopNav user={session?.user} inCall={activeRoom !== null} />
+      <TopNav user={session?.user} checkingSession={loading} sessionError={sessionError} retrySession={retrySession} inCall={activeRoom !== null} />
       <main id="main-content" className="flex-1">
-        <Outlet context={{ session, loading, setSession } satisfies SiteSession} />
+        <Outlet context={{ session, loading, sessionError, retrySession, setSession } satisfies SiteSession} />
         {activeRoom && requestedRoom && minimized && (
           <div className="room-page">
             <p role="status">Bạn đang ở trong một phòng khác. Hãy rời phòng hiện tại để mở phòng này.</p>

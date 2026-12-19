@@ -50,6 +50,7 @@ def test_password_change_revokes_old_sessions(client):
     assert client.post('/api/v1/profile/password', json={**body, 'new_password': 'short'}, headers=headers).status_code == 422
     result = client.post('/api/v1/profile/password', json={**body, 'current_password': 'correct-horse-battery-staple'}, headers=headers)
     assert result.status_code == 200
+    assert any(cookie.startswith('vsl_session=') and 'Max-Age=1800' in cookie for cookie in result.headers.get_list('set-cookie'))
     assert client.get('/api/v1/auth/me').status_code == 200
     with TestClient(app) as other:
         other.cookies.set('vsl_session', old_cookie)

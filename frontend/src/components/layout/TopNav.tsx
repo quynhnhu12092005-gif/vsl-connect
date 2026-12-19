@@ -20,7 +20,13 @@ const navItems = [
   { label: 'Phòng gọi video', to: ROOMS_PATH, icon: 'videocam' },
 ];
 
-export function TopNav({ user, inCall }: { user?: AdminUser; inCall: boolean }) {
+export function TopNav({ user, checkingSession, sessionError, retrySession, inCall }: {
+  user?: AdminUser;
+  checkingSession: boolean;
+  sessionError: string | null;
+  retrySession: () => void;
+  inCall: boolean;
+}) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
@@ -53,6 +59,10 @@ export function TopNav({ user, inCall }: { user?: AdminUser; inCall: boolean }) 
           <Link to="/tai-khoan" aria-label={`Tài khoản ${displayName}`} title={displayName} className="site-utility">
             <UserAvatar name={displayName} src={user.avatar_url} className="h-8 w-8 text-xs" />
           </Link>
+        ) : checkingSession ? (
+          <span className="site-utility" role="status" aria-label="Đang kết nối tài khoản"><Icon name="sync" /></span>
+        ) : sessionError ? (
+          <button type="button" className="site-utility" onClick={retrySession} aria-label="Thử kết nối lại tài khoản" title="Chưa kiểm tra được phiên. Nhấn để thử lại."><Icon name="refresh" /></button>
         ) : (
           <Link to="/dang-nhap" aria-label="Đăng nhập" className="site-utility site-login">
             <Icon name="login" /><span>Đăng nhập</span>

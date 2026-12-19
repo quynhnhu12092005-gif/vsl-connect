@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { isPersonalTheme, type PersonalTheme, type SiteTheme } from '../config/themes';
 import { apiRequest, useAdminResource, type AuthSession, type SeasonalAppearance } from '../services/adminApi';
+import { useSessionActivity } from '../hooks/useSessionActivity';
 
 export type Theme = 'light' | 'dark';
 
@@ -59,6 +60,7 @@ function getInitialTheme(): Theme {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const session = useAdminResource<AuthSession>('/auth/me');
+  useSessionActivity(session.data);
   const userId = session.data?.user.id;
   const canCustomize = userId !== undefined;
   const { data: seasonalAppearance, error: seasonalError, refresh: refreshSeasonalAppearance, setData: setSeasonalAppearance } =

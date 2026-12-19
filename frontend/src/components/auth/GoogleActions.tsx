@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, useAdminResource } from '../../services/adminApi';
+import { apiRequest, startGoogleLogin, useAdminResource } from '../../services/adminApi';
 import { Icon } from '../ui/Icon';
 
 export function GoogleIcon({ className = 'h-5 w-5' }: { className?: string }) {
@@ -90,10 +90,10 @@ export function GoogleAction({ mode, csrfToken, className = '', label: customLab
     setBusy(true);
     setMessage('');
     try {
-      const result = mode === 'link'
-        ? await apiRequest<{ url: string }>('/auth/google/link', { method: 'POST', csrfToken })
-        : await apiRequest<{ url: string }>(`/auth/google/start?return_to=${mode}`);
-      window.location.assign(result.url);
+      const url = mode === 'link'
+        ? (await apiRequest<{ url: string }>('/auth/google/link', { method: 'POST', csrfToken })).url
+        : await startGoogleLogin(mode);
+      window.location.assign(url);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Không thể bắt đầu đăng nhập Google.');
       setBusy(false);

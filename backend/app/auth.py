@@ -16,7 +16,7 @@ from app import verification as codes
 from app.dependencies import Db
 from app.models import AccountVerification, SeasonalAppearance, User
 from app.schemas import AuthSessionOut, LoginInput, RegistrationInput, SeasonalAppearanceOut, VerificationInput
-from app.security import create_session, credential_version, hash_password, read_session, verify_password
+from app.security import SESSION_TTL_SECONDS, create_session, credential_version, hash_password, read_session, renew_session, verify_password
 
 
 router = APIRouter(prefix='/api/v1/auth', tags=['authentication'])
@@ -33,10 +33,10 @@ def get_current_user(request: Request, db: Db) -> User:
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail='Xác thực chưa được cấu hình.') from exc
     if not claims:
-        raise HTTPException(status_code=401, detail='Bạn cần đăng nhập để tiếp tục.')
+        raise HTTPException(status_code=401, detail='Bạn cần đăng nhập để tiếp tục.', headers={'Cache-Control': 'private, no-store'})
     user = db.get(User, claims['sub'])
     if not user or not hmac.compare_digest(str(claims.get('credential_version', '')), credential_version(user.password_hash)):
-        raise HTTPException(status_code=401, detail='Phiên đăng nhập không còn hợp lệ.')
+        raise HTTPException(status_code=401, detail='Phiên đăng nhập không còn hợp lệ.', headers={'Cache-Control': 'private, no-store'})
     request.state.session_claims = claims
     return user
 
@@ -196,14 +196,14 @@ def verify_registration(payload: VerificationInput, request: Request, response: 
     response.set_cookie(
         key=SESSION_COOKIE,
         value=session,
-        max_age=60 * 60 * 8,
+        max_age=SESSION_TTL_SECONDS,
         httponly=True,
         secure=os.environ.get('AUTH_COOKIE_SECURE', 'false').lower() == 'true',
         samesite='lax',
         path='/',
     )
     response.delete_cookie(codes.COOKIE, path=codes.COOKIE_PATH)
-    return AuthSessionOut(user=user, csrf_token=csrf_token)
+    return AuthSessionOut(user=user, csrf_token=csrf_token, expires_in=SESSION_TTL_SECONDS)
 
 
 @router.post('/login', response_model=AuthSessionOut)
@@ -229,18 +229,35 @@ def login(credentials: LoginInput, request: Request, response: Response, db: Db)
     response.set_cookie(
         key=SESSION_COOKIE,
         value=session,
-        max_age=60 * 60 * 8,
+        max_age=SESSION_TTL_SECONDS,
         httponly=True,
         secure=os.environ.get('AUTH_COOKIE_SECURE', 'false').lower() == 'true',
         samesite='lax',
         path='/',
     )
-    return AuthSessionOut(user=user, csrf_token=csrf_token)
+    return AuthSessionOut(user=user, csrf_token=csrf_token, expires_in=SESSION_TTL_SECONDS)
 
 
 @router.get('/me', response_model=AuthSessionOut)
-def me(request: Request, user: CurrentUser):
-    return AuthSessionOut(user=user, csrf_token=request.state.session_claims['csrf'])
+def me(request: Request, response: Response, user: CurrentUser):
+    response.headers['Cache-Control'] = 'private, no-store'
+    claims = request.state.session_claims
+    return AuthSessionOut(user=user, csrf_token=claims['csrf'], expires_in=max(0, claims['exp'] - int(time.time())))
+
+
+@router.post('/activity')
+def session_activity(request: Request, response: Response, user: CurrentUser) -> dict[str, int]:
+    claims = request.state.session_claims
+    csrf = request.headers.get('X-CSRF-Token', '')
+    if not csrf or not hmac.compare_digest(csrf, claims['csrf']):
+        raise HTTPException(status_code=403, detail='Yêu cầu xác thực CSRF không hợp lệ.')
+    response.set_cookie(
+        SESSION_COOKIE, renew_session(claims), max_age=SESSION_TTL_SECONDS,
+        httponly=True, secure=os.environ.get('AUTH_COOKIE_SECURE', 'false').lower() == 'true',
+        samesite='lax', path='/',
+    )
+    response.headers['Cache-Control'] = 'private, no-store'
+    return {'expires_in': SESSION_TTL_SECONDS}
 
 
 @router.get('/seasonal-appearance', response_model=SeasonalAppearanceOut)

@@ -1,10 +1,13 @@
 """Additional regression checks using the migrated SQLite test fixture."""
 from uuid import uuid4
+from types import SimpleNamespace
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import gesture
+from app import security
 from app.main import app
 from app.auth import SESSION_COOKIE
 from test_backend import client
@@ -21,15 +24,58 @@ def test_session_cookie_and_logout(client, monkeypatch):
     with TestClient(app, base_url='https://testserver') as browser:
         login = browser.post(ROOT + '/auth/login', json={'email': LEARNER, 'password': PASSWORD})
         assert login.status_code == 200
+        assert 'Max-Age=1800' in login.headers['set-cookie']
         cookie = next(c for c in browser.cookies.jar if c.name == SESSION_COOKIE)
         assert cookie.secure and cookie.has_nonstandard_attr('HttpOnly')
         assert cookie.get_nonstandard_attr('SameSite').lower() == 'lax'
         assert 'password_hash' not in login.json()['user']
-        assert browser.get(ROOT + '/auth/me').status_code == 200
+        current = browser.get(ROOT + '/auth/me')
+        assert current.status_code == 200
+        assert {'private', 'no-store'} <= set(current.headers['cache-control'].split(', '))
         assert browser.post(ROOT + '/auth/logout', headers={
             'X-CSRF-Token': login.json()['csrf_token']
         }).status_code == 204
-        assert browser.get(ROOT + '/auth/me').status_code == 401
+        signed_out = browser.get(ROOT + '/auth/me')
+        assert signed_out.status_code == 401
+        assert {'private', 'no-store'} <= set(signed_out.headers['cache-control'].split(', '))
+
+
+def test_session_expires_at_thirty_minutes(client, monkeypatch):
+    # Freeze the clock in the token helper without changing the system clock.
+    clock = SimpleNamespace(time=lambda: 10_000)
+    monkeypatch.setattr(security, 'time', clock)
+    token, _ = security.create_session(1, 'password-hash')
+    assert security.read_session(token)['exp'] == 11_800
+    clock.time = lambda: 11_799
+    assert security.read_session(token) is not None
+    clock.time = lambda: 11_800
+    assert security.read_session(token) is None
+
+
+def test_activity_extends_only_a_valid_session_and_preserves_csrf(client, monkeypatch):
+    headers = sign_in(client, LEARNER)
+    original = client.cookies.get(SESSION_COOKIE)
+    issued_at = security.read_session(original)['exp'] - 1800
+    clock = SimpleNamespace(time=lambda: issued_at + 1799, monotonic=time.monotonic)
+    monkeypatch.setattr(security, 'time', clock)
+    monkeypatch.setattr('app.auth.time', clock)
+
+    assert client.get(ROOT + '/auth/me').json()['expires_in'] == 1
+    assert client.cookies.get(SESSION_COOKIE) == original
+    assert client.post(ROOT + '/auth/activity').status_code == 403
+    assert client.cookies.get(SESSION_COOKIE) == original
+
+    renewed = client.post(ROOT + '/auth/activity', headers=headers)
+    assert renewed.status_code == 200
+    assert renewed.json()['expires_in'] == 1800
+    assert 'Max-Age=1800' in renewed.headers['set-cookie']
+    assert client.get(ROOT + '/auth/me').json()['csrf_token'] == headers['X-CSRF-Token']
+
+    clock.time = lambda: issued_at + 3598
+    assert client.get(ROOT + '/auth/me').status_code == 200
+    clock.time = lambda: issued_at + 3599
+    assert client.post(ROOT + '/auth/activity', headers=headers).status_code == 401
+    assert client.get(ROOT + '/auth/me').status_code == 401
 
 
 def test_csrf_is_bound_to_session_and_private_results_are_not_cached(client):

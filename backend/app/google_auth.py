@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth import CurrentUser, SESSION_COOKIE, get_current_user
 from app.dependencies import Db
 from app.models import User
-from app.security import create_session, hash_password, read_oauth_state, sign_oauth_state, verify_password
+from app.security import SESSION_TTL_SECONDS, create_session, hash_password, read_oauth_state, sign_oauth_state, verify_password
 from app import verification as codes
 from app.mail import mail_configured
 from app.schemas import VerificationInput, AuthSessionOut, UnlinkInput
@@ -73,13 +73,15 @@ def status(request: Request):
         return {'configured': False, 'oauth_configured': False, 'email_configured': mail_configured()}
 
 
-def start_flow(purpose: str, user_id: int | None = None, admin_origin: bool = False):
+def start_flow(purpose: str, user_id: int | None = None, admin_origin: bool = False, tab_return: bool = False):
     client_id, _, redirect_uri = configuration(admin_origin)
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')
     payload = {'state': state, 'nonce': nonce, 'verifier': verifier, 'purpose': purpose, 'user_id': user_id, 'admin_origin': admin_origin, 'exp': int(time.time()) + 600}
+    if tab_return:
+        payload['tab_return'] = True
     params = {'client_id': client_id, 'redirect_uri': redirect_uri, 'response_type': 'code', 'scope': 'openid email profile', 'state': state, 'nonce': nonce, 'code_challenge': challenge, 'code_challenge_method': 'S256', 'prompt': 'select_account'}
     response = JSONResponse({'url': 'https://accounts.google.com/o/oauth2/v2/auth?' + urlencode(params)})
     response.set_cookie(STATE_COOKIE, sign_oauth_state(payload), max_age=600, httponly=True, secure=secure_cookie(), samesite='lax', path='/api/v1/auth/google')
@@ -91,7 +93,8 @@ def start_flow(purpose: str, user_id: int | None = None, admin_origin: bool = Fa
 def start(request: Request, return_to: str = 'login'):
     if return_to not in ('login', 'admin'):
         raise HTTPException(status_code=400, detail='Trang đích không hợp lệ.')
-    return start_flow(return_to, admin_origin=is_admin_host(request))
+    return start_flow(return_to, admin_origin=is_admin_host(request),
+                      tab_return=request.headers.get('X-VSL-Tab-Login') == '1')
 
 
 @router.post('/link')
@@ -132,7 +135,7 @@ def set_pending_cookie(response, token):
 
 
 def set_session_cookie(response, session: str):
-    response.set_cookie(SESSION_COOKIE, session, max_age=28800, httponly=True, secure=secure_cookie(), samesite='lax', path='/')
+    response.set_cookie(SESSION_COOKIE, session, max_age=SESSION_TTL_SECONDS, httponly=True, secure=secure_cookie(), samesite='lax', path='/')
 
 
 def pending_challenge(request, db, require_csrf=False):
@@ -214,7 +217,7 @@ def verify_pending(payload: VerificationInput, request: Request, db: Db):
         db.rollback()
         raise HTTPException(status_code=409, detail='Thông tin liên kết đã thay đổi. Hãy thử lại.') from exc
     session, csrf = create_session(user.id, user.password_hash)
-    response = JSONResponse(AuthSessionOut(user=user, csrf_token=csrf).model_dump(mode='json'))
+    response = JSONResponse(AuthSessionOut(user=user, csrf_token=csrf, expires_in=SESSION_TTL_SECONDS).model_dump(mode='json'))
     set_session_cookie(response, session)
     response.delete_cookie(codes.COOKIE, path=codes.COOKIE_PATH)
     response.headers['Cache-Control'] = 'no-store'
@@ -251,7 +254,10 @@ def callback(request: Request, db: Db, state: str = '', code: str = '', error: s
         query = f'?google_error={error_code}' if error_code else '?google_pending=1' if pending else '?google_success=1'
         if retry_after and retry_after.isdigit():
             query += f'&retry_after={retry_after}'
-        result = RedirectResponse(destination + query, status_code=303)
+        fragment = ''
+        if not error_code and not pending and payload and payload.get('tab_return'):
+            fragment = '#' + urlencode({'vsl_google_return': state})
+        result = RedirectResponse(destination + query + fragment, status_code=303)
         if clear_state:
             result.delete_cookie(STATE_COOKIE, path='/api/v1/auth/google')
         result.headers['Cache-Control'] = 'no-store'

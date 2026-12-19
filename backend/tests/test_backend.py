@@ -306,6 +306,7 @@ def test_registration_requires_email_verification_before_creating_account(client
         headers={'X-CSRF-Token': pending.json()['csrf_token']},
     )
     assert verified.status_code == 200
+    assert any(cookie.startswith('vsl_session=') and 'Max-Age=1800' in cookie for cookie in verified.headers.get_list('set-cookie'))
     assert verified.json()['user']['role'] == 'learner'
     with Session(get_engine()) as session:
         user = session.scalar(select(User).where(User.email == 'new@example.com'))
@@ -375,7 +376,9 @@ def test_google_new_user_and_state_validation(client, google_config, monkeypatch
     response = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
     assert response.status_code == 303 and response.headers['location'] == '/dang-nhap?google_pending=1'
     assert client.get('/api/v1/auth/me').status_code == 401
-    assert confirm_google(client, google_config).status_code == 200
+    verified = confirm_google(client, google_config)
+    assert verified.status_code == 200
+    assert any(cookie.startswith('vsl_session=') and 'Max-Age=1800' in cookie for cookie in verified.headers.get_list('set-cookie'))
     assert client.get('/api/v1/auth/me').json()['user']['role'] == 'learner'
     replay = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'test-code'}, follow_redirects=False)
     assert 'google_error=invalid' in replay.headers['location']
@@ -388,8 +391,18 @@ def test_google_new_user_and_state_validation(client, google_config, monkeypatch
     state = start_google(client)
     response = client.get('/api/v1/auth/google/callback', params={'state': state, 'code': 'returning-code'}, follow_redirects=False)
     assert response.headers['location'] == '/dang-nhap?google_success=1'
+    assert any(cookie.startswith('vsl_session=') and 'Max-Age=1800' in cookie for cookie in response.headers.get_list('set-cookie'))
     assert len(google_config) == 1
     assert client.get('/api/v1/auth/me').json()['user']['email'] == 'new-google@example.com'
+
+    started = client.get('/api/v1/auth/google/start', headers={'X-VSL-Tab-Login': '1'})
+    tab_state = parse_qs(urlparse(started.json()['url']).query)['state'][0]
+    response = client.get('/api/v1/auth/google/callback',
+                          params={'state': tab_state, 'code': 'linked-code'}, follow_redirects=False)
+    destination = urlparse(response.headers['location'])
+    assert destination.path == '/dang-nhap'
+    assert parse_qs(destination.query) == {'google_success': ['1']}
+    assert parse_qs(destination.fragment) == {'vsl_google_return': [tab_state]}
 
 
 def test_google_existing_email_requires_explicit_link(client, google_config, monkeypatch):

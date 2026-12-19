@@ -16,7 +16,7 @@ from app.auth import CurrentUser, SESSION_COOKIE
 from app.dependencies import Db
 from app.models import User
 from app.schemas import UserOut, ProfileInput, PasswordInput, AuthSessionOut
-from app.security import create_session, hash_password, verify_password
+from app.security import SESSION_TTL_SECONDS, create_session, hash_password, verify_password
 from app import verification as codes
 from app.mail import mail_configured
 import os
@@ -81,9 +81,9 @@ def change_password(payload: PasswordInput, request: Request, response: Response
     db.commit()
     _password_attempts.pop(user.id, None)
     session, csrf = create_session(user.id, user.password_hash)
-    response.set_cookie(SESSION_COOKIE, session, max_age=28800, httponly=True, secure=os.getenv('AUTH_COOKIE_SECURE', 'false').lower() == 'true', samesite='lax', path='/')
+    response.set_cookie(SESSION_COOKIE, session, max_age=SESSION_TTL_SECONDS, httponly=True, secure=os.getenv('AUTH_COOKIE_SECURE', 'false').lower() == 'true', samesite='lax', path='/')
     response.delete_cookie(codes.COOKIE, path=codes.COOKIE_PATH)
-    return {'user': user, 'csrf_token': csrf}
+    return {'user': user, 'csrf_token': csrf, 'expires_in': SESSION_TTL_SECONDS}
 
 
 def normalize_avatar(data: bytes, content_type: str) -> bytes:

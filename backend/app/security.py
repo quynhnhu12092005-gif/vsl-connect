@@ -14,7 +14,7 @@ PASSWORD_ALGORITHM = 'scrypt'
 SCRYPT_N = 2**14
 SCRYPT_R = 8
 SCRYPT_P = 1
-SESSION_TTL_SECONDS = 60 * 60 * 8
+SESSION_TTL_SECONDS = 30 * 60
 
 
 def hash_password(password: str) -> str:
@@ -60,9 +60,18 @@ def create_session(user_id: int, password_hash: str) -> tuple[str, str]:
         'csrf': csrf_token,
         'credential_version': credential_version(password_hash),
     }
+    return _sign_session(payload), csrf_token
+
+
+def renew_session(claims: dict[str, Any]) -> str:
+    """Extend a validated session without changing its CSRF token."""
+    return _sign_session({**claims, 'exp': int(time.time()) + SESSION_TTL_SECONDS})
+
+
+def _sign_session(payload: dict[str, Any]) -> str:
     encoded_payload = _encode(json.dumps(payload, separators=(',', ':')).encode('utf-8'))
     signature = hmac.new(_session_secret(), encoded_payload.encode('ascii'), hashlib.sha256).digest()
-    return f'v1.{encoded_payload}.{_encode(signature)}', csrf_token
+    return f'v1.{encoded_payload}.{_encode(signature)}'
 
 
 def credential_version(password_hash: str) -> str:

@@ -331,7 +331,11 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
   async function useUploadedVideo(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    await selectUploadedVideo(file);
+  }
+
+  async function selectUploadedVideo(file?: File) {
+    if (!file || starting) return;
     if (!isVideoFile(file)) {
       setError('Hãy chọn một tệp video hợp lệ (MP4, WebM, MOV hoặc OGV) để nhận diện.');
       return;
@@ -411,19 +415,19 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
           <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${isVideoMode ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300'}`}><Icon name={isVideoMode ? 'video_file' : 'videocam'} /></span>
           <div><h2 id="sign-camera-title" className="text-sm font-semibold text-gray-900 dark:text-white">{isVideoMode ? 'Nhận diện bằng video' : 'Nhận diện bằng camera'}</h2><p className="text-xs text-gray-500 dark:text-gray-400">{isVideoMode ? 'Tải video để phân tích ký hiệu' : 'Nhận diện ký hiệu trực tiếp qua webcam'}</p></div>
         </div>
-        <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${cameraActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200' : 'border-gray-200 bg-gray-100 text-gray-700 dark:border-slate-700 dark:bg-slate-800 dark:text-gray-300'}`}>
-          <span aria-hidden="true" className={`h-2 w-2 rounded-full ${cameraActive ? 'animate-pulse bg-emerald-500' : 'bg-gray-400 dark:bg-slate-500'}`} />{cameraActive ? 'Đang hoạt động' : 'Đã tắt'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {cameraActive && isUploadedVideo && <button type="button" onClick={() => uploadInputRef.current?.click()} disabled={starting}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800 transition hover:bg-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-200 dark:hover:bg-sky-400/20">
+            <Icon name="upload_file" className="text-[19px]" />Chọn video khác
+          </button>}
+          <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${cameraActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200' : 'border-gray-200 bg-gray-100 text-gray-700 dark:border-slate-700 dark:bg-slate-800 dark:text-gray-300'}`}>
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${cameraActive ? 'animate-pulse bg-emerald-500' : 'bg-gray-400 dark:bg-slate-500'}`} />{cameraActive ? 'Đang hoạt động' : 'Đã tắt'}
+          </span>
+        </div>
       </div>
 
-      <section aria-labelledby="recognition-mode-title" className="border-b border-gray-100 p-4 dark:border-slate-800 sm:p-5">
-        {!cameraActive && isVideoMode && <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 text-center dark:border-sky-400/20 dark:bg-sky-400/5 sm:p-5">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-sky-700 text-white shadow-sm"><Icon name="video_file" className="text-[24px]" /></span>
-          <h3 id="recognition-mode-title" className="mt-3 text-base font-semibold text-gray-900 dark:text-white">Nhận diện bằng video</h3>
-          <p className="mx-auto mt-1 max-w-lg text-sm leading-6 text-gray-600 dark:text-gray-300">Tải video có động tác tay rõ trong ít nhất 2 giây để hệ thống đối chiếu ký hiệu.</p>
-          <button type="button" onClick={() => uploadInputRef.current?.click()} disabled={starting} className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900"><Icon name="upload_file" className="text-[19px]" />{starting ? 'Đang chuẩn bị video...' : 'Tải video lên để nhận diện'}</button>
-        </div>}
-
+      {((!cameraActive && !isVideoMode) || (isVideoMode && conversionCandidate)) &&
+      <section aria-label="Tùy chọn nhận diện" className="border-b border-gray-100 p-4 dark:border-slate-800 sm:p-5">
         {!cameraActive && !isVideoMode && <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-center dark:border-emerald-400/20 dark:bg-emerald-400/5 sm:p-5">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm"><Icon name="videocam" className="text-[24px]" /></span>
           <h3 id="recognition-mode-title" className="mt-3 text-base font-semibold text-gray-900 dark:text-white">Nhận diện bằng camera</h3>
@@ -445,7 +449,7 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
             </div>
           </div>
         </div>}
-      </section>
+      </section>}
 
       {/* {!mediaSource ? <section aria-labelledby="recognition-source-title" className="border-b border-gray-100 p-4 dark:border-slate-800 sm:p-5">
         <div className="mb-4 text-center">
@@ -486,7 +490,13 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
 
       */}
 
-      <div className="relative aspect-video w-full overflow-hidden bg-gray-950">
+      <div className={`relative aspect-video w-full overflow-hidden bg-gray-950 ${isVideoMode && !cameraActive ? 'min-h-[15rem]' : ''}`}
+        onDragOver={event => { if (isVideoMode && !cameraActive) { event.preventDefault(); event.dataTransfer.dropEffect = starting ? 'none' : 'copy'; } }}
+        onDrop={event => {
+          if (!isVideoMode || cameraActive) return;
+          event.preventDefault();
+          void selectUploadedVideo(event.dataTransfer.files[0]);
+        }}>
         <video ref={videoRef} autoPlay playsInline muted className={`absolute inset-0 h-full w-full ${!isUploadedVideo ? '-scale-x-100' : ''} object-cover ${cameraActive ? 'block' : 'hidden'}`} aria-label={isUploadedVideo ? 'Video tải lên để nhận diện ký hiệu' : 'Hình ảnh camera của bạn'} />
         <canvas ref={canvasRef} className={`pointer-events-none absolute inset-0 h-full w-full ${!isUploadedVideo ? '-scale-x-100' : ''} ${showLandmarks ? '' : 'hidden'}`} aria-hidden="true" />
         {cameraActive ? <>
@@ -513,14 +523,22 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
             </div>
             {detectionPaused && <span className="shrink-0 rounded-full border border-amber-300/30 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-100">Nhận diện tạm dừng</span>}
           </div>
-        </> : <div className="absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(16,185,129,0.12),transparent_60%)] px-5 text-center">
-          <span className={`flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-surface-card/[0.06] ${isVideoMode ? 'text-sky-200' : 'text-emerald-200'}`}><Icon name={isVideoMode ? 'video_file' : 'videocam_off'} className="text-[28px]" /></span>
-          <p className="mt-4 text-base font-semibold text-white">{isVideoMode ? 'Tải video để bắt đầu nhận diện' : 'Đang chuẩn bị camera'}</p>
-          <p className="mt-1 max-w-sm text-sm leading-relaxed text-gray-300">{isVideoMode ? 'Chọn tệp video ở phần phía trên để phân tích ký hiệu.' : 'Camera sẽ hiển thị sau khi bạn cho phép truy cập webcam.'}</p>
+        </> : isVideoMode ? <button type="button" onClick={() => uploadInputRef.current?.click()} disabled={starting}
+          aria-label="Chọn video để nhận diện" aria-busy={starting}
+          className="group absolute inset-0 flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(14,165,233,0.14),transparent_65%)] px-4 py-4 text-center transition-colors hover:bg-sky-950/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-sky-300 disabled:cursor-wait">
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-sky-200 sm:h-14 sm:w-14"><Icon name={starting ? 'progress_activity' : 'video_file'} className={`text-[28px] ${starting ? 'animate-spin' : ''}`} /></span>
+          <span className="mt-3 text-base font-semibold text-white">{starting ? 'Đang chuẩn bị video…' : 'Tải video để bắt đầu nhận diện'}</span>
+          <span className="mt-1 max-w-sm text-xs leading-5 text-gray-300 sm:text-sm">Chọn hoặc kéo thả video có động tác tay rõ trong ít nhất 2 giây.</span>
+          {!starting && <span className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors group-hover:bg-sky-600"><Icon name="upload_file" className="text-[19px]" />Chọn video</span>}
+        </button> : <div className="absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(16,185,129,0.12),transparent_60%)] px-5 text-center">
+          <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-surface-card/[0.06] text-emerald-200"><Icon name="videocam_off" className="text-[28px]" /></span>
+          <p className="mt-4 text-base font-semibold text-white">Đang chuẩn bị camera</p>
+          <p className="mt-1 max-w-sm text-sm leading-relaxed text-gray-300">Camera sẽ hiển thị sau khi bạn cho phép truy cập webcam.</p>
           {!isVideoMode && !hasCameraSupport && <p role="alert" className="mt-3 text-sm text-amber-200">Trình duyệt này không hỗ trợ Camera API hoặc trang chưa được mở qua HTTPS.</p>}
           {activeError && <p role="alert" className="mt-3 max-w-md text-sm leading-relaxed text-rose-200">{activeError}</p>}
         </div>}
       </div>
+      {isVideoMode && !cameraActive && activeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-100">{activeError}</p>}
 
       {isUploadedVideo && <section aria-labelledby="uploaded-video-result-title" aria-live="polite" className="border-t border-sky-100 bg-sky-50/70 px-4 py-4 dark:border-sky-400/15 dark:bg-sky-400/5 sm:px-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

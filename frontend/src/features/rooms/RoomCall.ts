@@ -1,6 +1,7 @@
 import { ApiError, type AuthSession } from '../../services/adminApi';
 import { requestRoomDevice, startRoomDevices } from './roomMedia';
 import { CAPTION_CHANNEL, readCaption, type RoomCaption } from './captions';
+import { ROOM_ACTIVITY_EVENT } from '../../hooks/useSessionActivity';
 import { leaveRoom, roomIce, sendRoomSignal, syncRoom,
   type MediaFlags, type Participant, type RoomSignal, type RoomState, type SignalKind } from './roomApi';
 
@@ -326,6 +327,7 @@ export class RoomCall {
     try {
       const state = await syncRoom(this.code, this.clientId, this.session, this.cursor, { ...this.flags }, this.abort.signal);
       if (this.closed) return;
+      window.dispatchEvent(new Event(ROOM_ACTIVITY_EVENT));
       this.lastSuccess = Date.now();
       this.failures = 0;
       this.events.network(false);

@@ -446,23 +446,31 @@ export function useGestureDetection(
    * Nhận diện file video tải lên qua POST /api/v1/gesture/predict/video (Độc lập 100% với camera).
    */
   const predictVideoFile = useCallback(async (file: File): Promise<GesturePrediction | null> => {
+    requestControllerRef.current?.abort();
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
     const formData = new FormData();
     formData.append('video_file', file);
     try {
       const response = await fetch(PREDICT_VIDEO_URL, {
         method: 'POST',
         body: formData,
+        signal: controller.signal,
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result = (await response.json()) as GesturePrediction;
+      if (controller.signal.aborted || !mountedRef.current) return null;
       setPrediction(result);
       setPhase('ready');
       return result;
     } catch (err) {
+      if (controller.signal.aborted || !mountedRef.current) return null;
       console.error('Error predicting uploaded video:', err);
       setPhase('error');
       setDetectionError('Không thể nhận diện ký hiệu từ video đã chọn.');
       return null;
+    } finally {
+      if (requestControllerRef.current === controller) requestControllerRef.current = null;
     }
   }, []);
 

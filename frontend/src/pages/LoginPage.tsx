@@ -20,7 +20,7 @@ import {
 export function LoginPage({ profile = false }: { profile?: boolean }) {
   const navigate = useNavigate();
   const { search } = useLocation();
-  const { session, loading, setSession } = useOutletContext<SiteSession>();
+  const { session, loading, sessionError, retrySession, setSession } = useOutletContext<SiteSession>();
   const hasSession = session !== null;
   const [googlePending, setGooglePending] = useState(() => new URLSearchParams(window.location.search).get('google_pending') === '1');
   const [registrationChallenge, setRegistrationChallenge] = useState<RegistrationChallenge | null>(null);
@@ -174,6 +174,12 @@ export function LoginPage({ profile = false }: { profile?: boolean }) {
     </div>
   );
   if (profile && session) return <AccountProfile session={session} onSessionChange={setSession} onSignOut={signOut} error={error} />;
+  if (profile && sessionError && !loading) return (
+    <div className="mx-auto max-w-md px-4 py-12 text-center">
+      <p role="alert">Chưa kiểm tra được phiên đăng nhập.</p>
+      <button type="button" onClick={retrySession} className="mt-4 rounded-xl bg-primary px-4 py-3 text-on-primary">Thử lại</button>
+    </div>
+  );
   if (profile && !loading) return <Navigate to={{ pathname: '/dang-nhap', search }} replace />;
   if (profile || hasSession || (loading && new URLSearchParams(search).get('google_success') === '1')) return null;
   if (registrationChallenge) return (

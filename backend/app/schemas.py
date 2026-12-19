@@ -163,6 +163,7 @@ class RegistrationInput(BaseModel):
 class AuthSessionOut(BaseModel):
     user: UserOut
     csrf_token: str
+    expires_in: int | None = None
 
 
 class SeasonalAppearanceInput(BaseModel):

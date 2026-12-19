@@ -15,7 +15,7 @@ import { ThemePicker } from '../components/common/ThemePicker';
 import { UserAvatar } from '../components/common/UserAvatar';
 import { Icon } from '../components/ui/Icon';
 import { StatCard } from '../components/ui/StatCard';
-import { ApiError, type AdminCourse, type AdminOverview, type AdminUser, type AuthSession, getSession, logout, useAdminResource } from '../services/adminApi';
+import { type AdminCourse, type AdminOverview, type AdminUser, type AuthSession, logout, useAdminResource } from '../services/adminApi';
 
 type Tab = 'overview' | 'courses' | 'lessons' | 'signs' | 'media' | 'users' | 'settings' | 'system';
 type CreateTarget = 'courses' | 'lessons' | 'signs' | 'users';
@@ -82,20 +82,13 @@ function isCreateTarget(tab: Tab): tab is CreateTarget {
 }
 
 export function AdminPage() {
-  const [session, setSession] = useState<AuthSession | null>(null);
+  const { data: session, setData: setSession, loading, error: sessionError, refresh: retrySession } = useAdminResource<AuthSession>('/auth/me');
   const [googlePending, setGooglePending] = useState(() => new URLSearchParams(window.location.search).get('google_pending') === '1');
-  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [tab, setTab] = useState<Tab>(tabFromUrl);
   const [createTarget, setCreateTarget] = useState<CreateTarget | null>(createTargetFromUrl);
   const [query, setQuery] = useState('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-
-  useEffect(() => {
-    getSession().then(setSession).catch((error: unknown) => {
-      if (!(error instanceof ApiError && error.status === 401)) setMessage(error instanceof Error ? error.message : 'Không thể kiểm tra phiên đăng nhập.');
-    }).finally(() => setLoading(false));
-  }, []);
 
   useEffect(() => {
     const syncTabWithUrl = () => { setTab(tabFromUrl()); setCreateTarget(createTargetFromUrl()); };
@@ -124,7 +117,8 @@ export function AdminPage() {
   }
 
   async function signOut(csrfToken: string) {
-    try { await logout(csrfToken); } finally { setSession(null); setTab('overview'); }
+    try { await logout(csrfToken); setSession(null); setTab('overview'); }
+    catch { setMessage('Không thể đăng xuất. Vui lòng thử lại.'); }
   }
 
   function search(event: FormEvent<HTMLFormElement>) {
@@ -139,8 +133,9 @@ export function AdminPage() {
     setQuery('');
   }
 
-  if (loading) return <div role="status" className="mx-auto max-w-[1600px] px-5 py-16 text-body-md text-on-surface-variant sm:px-8">Đang tải...</div>;
+  if (loading && !session) return <div role="status" className="mx-auto max-w-[1600px] px-5 py-16 text-body-md text-on-surface-variant sm:px-8">Đang tải...</div>;
   if (googlePending) return <div className="mx-auto max-w-xl px-5 py-10"><GoogleVerification onVerified={updated => { setSession(updated); setGooglePending(false); }} onCancel={() => setGooglePending(false)} /></div>;
+  if (!session && sessionError) return <div className="mx-auto max-w-xl px-5 py-10"><p role="alert">Chưa kiểm tra được phiên đăng nhập.</p><button className="mt-4 rounded-lg bg-primary px-4 py-2 text-on-primary" onClick={retrySession}>Thử lại</button></div>;
   if (!session) return <AdminSignIn onSuccess={setSession} />;
   if (session.user.role !== 'admin') return <div className="mx-auto max-w-xl px-4 py-14 sm:px-6"><section className="rounded-3xl border border-surface-container bg-surface-container-lowest p-8 text-center shadow-card"><span className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-error-container text-error"><Icon name="lock" className="text-[28px]" /></span><h1 className="mt-5 text-headline-lg">Chưa có quyền quản trị</h1><button type="button" onClick={() => signOut(session.csrf_token)} className="mt-6 rounded-lg bg-primary px-4 py-2.5 text-label-md text-on-primary">Đăng xuất</button></section></div>;
 
