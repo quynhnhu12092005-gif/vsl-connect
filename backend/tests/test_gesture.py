@@ -15,7 +15,9 @@ def test_gesture_prediction_accepts_only_the_configured_tensor_shape():
     valid = client.post("/api/v1/gesture/predict", json={"sequence": make_sequence()})
 
     assert valid.status_code == 200
-    assert set(valid.json()) == {"label_id", "label_name", "confidence"}
+    body = valid.json()
+    assert set(body) == {"label_id", "label_name", "confidence", "top_predictions"}
+    assert isinstance(body["top_predictions"], list)
     assert float(valid.headers["X-Gesture-Inference-Ms"]) >= 0
 
     wrong_shape = client.post("/api/v1/gesture/predict", json={"sequence": make_sequence()[:-1]})

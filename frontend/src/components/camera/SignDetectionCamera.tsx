@@ -539,6 +539,39 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
         </div>
       </section>}
 
+      {cameraActive && !activeError && phase !== 'error' && prediction && prediction.label_id !== '-1' && (prediction.top_predictions?.length ?? 0) > 0 && (
+        <section aria-label="Top 5 từ giống nhất" aria-live="polite" className="border-t border-gray-100 bg-surface-card px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900/70 sm:px-5">
+          <p className="mb-2.5 text-xs font-semibold uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400">
+            Top 5 từ giống nhất
+          </p>
+          <ul className="space-y-2">
+            {prediction!.top_predictions!.slice(0, 5).map((item, index) => {
+              const pct = Math.max(0, Math.min(100, Number(item.confidence) || 0));
+              const isTop1 = index === 0;
+              return (
+                <li key={`${item.label}-${index}`} className="flex items-center gap-3 text-xs">
+                  <span className={`w-5 shrink-0 font-bold ${isTop1 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}`}>
+                    #{index + 1}
+                  </span>
+                  <span className={`w-28 shrink-0 truncate sm:w-36 ${isTop1 ? 'font-semibold text-slate-900 dark:text-white' : 'font-medium text-slate-700 dark:text-slate-300'}`}>
+                    {item.label}
+                  </span>
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${isTop1 ? 'bg-emerald-500' : 'bg-sky-500/80 dark:bg-sky-400/75'}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className={`w-14 shrink-0 text-right tabular-nums ${isTop1 ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-medium text-slate-600 dark:text-slate-400'}`}>
+                    {pct.toFixed(2)}%
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {activeError && cameraActive && <p role="status" className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-100 sm:px-5">{activeError}</p>}
       {cameraActive && !activeError && <section aria-live="polite" className="border-t border-gray-100 bg-gray-50 px-4 py-3 text-center dark:border-slate-800 dark:bg-slate-950/40 sm:px-5">
         <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">{detectorStatus}</p>

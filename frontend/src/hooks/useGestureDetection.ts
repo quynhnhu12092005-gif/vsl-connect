@@ -13,7 +13,14 @@ const PREDICT_VIDEO_URL = `${API_BASE_URL}/api/v1/gesture/predict/video`;
 
 export { resampleKeypointsSequence };
 export type TopPrediction = { label_id: string; label_name: string; confidence: number };
-export type GesturePrediction = { label_id: string; label_name: string; confidence: number; top3?: TopPrediction[] };
+export type TopPredictionItem = { label: string; confidence: number };
+export type GesturePrediction = {
+  label_id: string;
+  label_name: string;
+  confidence: number;
+  top3?: TopPrediction[];
+  top_predictions?: TopPredictionItem[];
+};
 export type DetectionPhase = 'idle' | 'no-hand' | 'outside-guide' | 'unstable' | 'collecting' | 'predicting' | 'ready' | 'error';
 export type HandDebugInfo = {
   label: 'Left' | 'Right' | 'Unknown';
