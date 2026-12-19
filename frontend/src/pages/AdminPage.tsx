@@ -1,5 +1,6 @@
 import { GoogleVerification } from '../features/account/GoogleVerification';
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import vslLogo from '../assets/vsl-connect-logo-nav.png';
 import './admin.css';
 import { AdminSignIn } from '../components/admin/AdminSignIn';
@@ -147,7 +148,6 @@ export function AdminPage() {
       onQueryChange={setQuery}
       onSearch={search}
       onSelectSuggestion={selectSearchItem}
-      onGoHome={() => selectTab('overview')}
       onSignOut={() => signOut(session.csrf_token)}
     />
     <div className="admin-workspace mx-auto max-w-[1680px] px-4 py-5 sm:px-6 lg:px-7 lg:py-6">
@@ -193,11 +193,14 @@ export function AdminPage() {
   </div>;
 }
 
-function AdminHeader({ displayName, avatarUrl, query, onQueryChange, onSearch, onSelectSuggestion, onGoHome, onSignOut }: { displayName: string; avatarUrl?: string | null; query: string; onQueryChange: (value: string) => void; onSearch: (event: FormEvent<HTMLFormElement>) => void; onSelectSuggestion: (item: SearchItem) => void; onGoHome: () => void; onSignOut: () => void }) {
+function AdminHeader({ displayName, avatarUrl, query, onQueryChange, onSearch, onSelectSuggestion, onSignOut }: { displayName: string; avatarUrl?: string | null; query: string; onQueryChange: (value: string) => void; onSearch: (event: FormEvent<HTMLFormElement>) => void; onSelectSuggestion: (item: SearchItem) => void; onSignOut: () => void }) {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const suggestions = findSearchItems(query);
+  const publicSiteUrl = new URL(window.location.origin);
+  publicSiteUrl.hostname = 'localhost';
+  const homePath = window.location.hostname === '127.0.0.1' ? publicSiteUrl.href : '/';
 
   function selectSuggestion(item: SearchItem) {
     onSelectSuggestion(item);
@@ -215,7 +218,10 @@ function AdminHeader({ displayName, avatarUrl, query, onQueryChange, onSearch, o
 
   return <header className="sticky top-0 z-40 border-b border-white/80 bg-surface-container-lowest/90 shadow-[0_1px_16px_rgba(5,150,105,0.06)] backdrop-blur-xl">
     <div className="mx-auto flex h-20 max-w-[1680px] items-center gap-4 px-4 sm:px-6 lg:px-7">
-      <button type="button" onClick={onGoHome} className="flex shrink-0 items-center gap-2.5 rounded-xl text-left outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-primary" aria-label="Về trang tổng quan quản trị"><img src={vslLogo} alt="VSL Connect" className="h-12 w-12 object-contain" /><span className="hidden leading-tight sm:block"><strong className="block text-[19px] tracking-[-0.035em]">VSL Connect</strong><small className="text-label-sm text-on-surface-variant">Quản trị</small></span></button>
+      <Link to={homePath} className="flex shrink-0 items-center gap-2.5 rounded-xl text-left outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-primary" aria-label="VSL Connect — Trang chủ">
+        <img src={vslLogo} alt="" className="h-12 w-12 object-contain" />
+        <span className="hidden leading-tight sm:block"><strong className="block text-[19px] tracking-[-0.035em]">VSL Connect</strong><small className="text-label-sm text-on-surface-variant">Quản trị</small></span>
+      </Link>
       <form onSubmit={onSearch} className="relative z-50 hidden max-w-[27rem] flex-1 md:block"><Icon name="search" className="pointer-events-none absolute left-4 top-[1.4rem] -translate-y-1/2 text-[24px] text-on-surface" /><input aria-label="Tìm chức năng quản trị" type="search" role="combobox" aria-autocomplete="list" aria-expanded={showSuggestions && suggestions.length > 0} aria-controls="admin-search-suggestions" aria-activedescendant={showSuggestions && suggestions[activeIndex] ? `admin-search-${suggestions[activeIndex].id}` : undefined} value={query} onFocus={() => { if (suggestions.length) setShowSuggestions(true); }} onBlur={() => setShowSuggestions(false)} onKeyDown={handleKeyDown} onChange={(event) => { onQueryChange(event.target.value); setShowSuggestions(true); setActiveIndex(0); }} placeholder="Tìm chức năng hoặc nhập “thêm...”" className="h-11 w-full rounded-full border-0 bg-secondary-container/50 py-2 pl-12 pr-4 text-body-md text-on-surface outline-none placeholder:text-on-surface-variant focus:ring-2 focus:ring-primary" />{showSuggestions && suggestions.length > 0 && <ul id="admin-search-suggestions" role="listbox" className="absolute left-0 right-0 top-[calc(100%+0.5rem)] overflow-hidden rounded-2xl border border-surface-container bg-surface-container-lowest p-1.5 shadow-modal">{suggestions.map((item, index) => <li key={item.id} id={`admin-search-${item.id}`} role="option" aria-selected={index === activeIndex}><button type="button" onMouseDown={(event) => { event.preventDefault(); selectSuggestion(item); }} className={`flex min-h-0 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${index === activeIndex ? 'bg-secondary-container text-on-secondary-container' : 'text-on-surface hover:bg-surface-container-low'}`}><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-container text-primary"><Icon name={item.icon} className="text-[18px]" /></span><span className="min-w-0"><span className="block text-label-md">{item.label}</span><span className="block truncate text-label-sm font-normal text-on-surface-variant">{item.description}</span></span>{item.openCreate && <span className="ml-auto rounded-full bg-surface-container px-2 py-1 text-label-sm text-on-surface-variant">Tạo mới</span>}</button></li>)}</ul>}</form>
       <div className="ml-auto flex items-center gap-2.5"><span title="Thông báo" className="relative hidden h-11 w-11 items-center justify-center rounded-full bg-surface-container text-on-surface sm:inline-flex"><Icon name="notifications" className="text-[23px]" /><span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-surface-container-lowest" /></span><ThemePicker /><ThemeToggle /><div className="relative"><button type="button" onClick={() => setUserMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={userMenuOpen} aria-controls="admin-user-menu" className="flex items-center gap-2 rounded-xl px-1.5 py-1 text-left outline-none transition-colors hover:bg-surface-container-low focus-visible:ring-2 focus-visible:ring-primary"><UserAvatar name={displayName} src={avatarUrl} className="h-11 w-11 text-sm" /><span className="hidden max-w-32 truncate text-label-md sm:block">{displayName}</span><Icon name="keyboard_arrow_down" className={`hidden text-[20px] transition-transform sm:block ${userMenuOpen ? 'rotate-180' : ''}`} /></button>{userMenuOpen && <div id="admin-user-menu" role="menu" className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-48 overflow-hidden rounded-2xl border border-surface-container bg-surface-container-lowest p-1.5 shadow-modal"><button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); onSignOut(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-label-md text-error transition-colors hover:bg-error-container"><Icon name="logout" className="text-[19px]" />Đăng xuất</button></div>}</div></div>
     </div>

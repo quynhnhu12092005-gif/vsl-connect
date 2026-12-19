@@ -1,9 +1,10 @@
 .account-page { color: rgb(var(--text-primary)); }
 .account-back { display: inline-flex; align-items: center; gap: .5rem; font-size: .8rem; color: rgb(var(--text-secondary)); margin-bottom: 1.5rem; }
 .account-back:hover { color: var(--text-accent); }
+.account-page-header { display: grid; justify-items: start; gap: 1.5rem; }
 .account-page-heading h1 { font-size: clamp(1.8rem, 3vw, 2.5rem); font-weight: 600; margin-top: .5rem; }
-.account-page-heading > p:last-child { margin: .65rem 0 1.75rem; color: rgb(var(--text-secondary)); font-size: .875rem; }
-.account-identity { position: relative; overflow: hidden; display: flex; align-items: center; gap: 1.5rem; padding: 1.75rem; background: linear-gradient(115deg, rgb(var(--surface-card)), rgb(var(--surface-low))); border: 1px solid rgb(var(--surface-border)); border-radius: var(--theme-radius); }
+.account-page-heading > p:last-child { margin-top: .65rem; color: rgb(var(--text-secondary)); font-size: .875rem; }
+.account-identity { position: relative; overflow: hidden; display: flex; align-items: center; gap: 1.5rem; margin-top: 1.5rem; padding: 1.75rem; background: linear-gradient(115deg, rgb(var(--surface-card)), rgb(var(--surface-low))); border: 1px solid rgb(var(--surface-border)); border-radius: var(--theme-radius); }
 .account-identity > div { min-width: 0; position: relative; z-index: 1; }
 .account-identity > span:first-child { position: relative; z-index: 1; outline: 4px solid rgb(var(--surface-card)); box-shadow: 0 6px 20px rgb(0 0 0 / .06); }
 .account-identity h2 { margin-top: .6rem; font-size: clamp(1.2rem, 2.5vw, 1.75rem); font-weight: 600; overflow-wrap: anywhere; }
@@ -69,8 +70,9 @@
 .account-signout { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .account-page .material-symbols-outlined { width: 1em; overflow: hidden; flex-shrink: 0; }
 @media (max-width: 760px) {
+  .account-page-header { gap: 1rem; }
   .account-columns { grid-template-columns: minmax(0, 1fr); }
-  .account-identity { gap: 1rem; padding: 1.25rem; align-items: flex-start; }
+  .account-identity { gap: 1rem; margin-top: 1rem; padding: 1.25rem; align-items: flex-start; }
   .account-card { padding: 1.25rem; }
   .account-joined { padding-inline: 1.25rem; }
   .account-identity-decoration { right: -2rem; }
