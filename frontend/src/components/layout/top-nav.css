@@ -31,7 +31,7 @@
 }
 
 .site-brand strong { color: var(--text-accent); }
-.site-brand > span, .site-login > span { display: none; }
+.site-brand > span { display: none; }
 
 .site-header-actions {
   grid-column: 2;
@@ -53,7 +53,7 @@
 }
 
 .site-utility .material-symbols-outlined { font-size: 20px; }
-.site-login { background: var(--accent-700); color: white; font-size: .85rem; font-weight: 700; }
+.site-login { padding-inline: .75rem; background: var(--accent-700); color: white; font-size: .85rem; font-weight: 700; white-space: nowrap; }
 .site-utility:hover:not(.site-login) { background: rgb(var(--surface-elevated)); }
 .site-login:hover { background: var(--accent-800); }
 
@@ -92,8 +92,7 @@
 }
 
 @media (min-width: 640px) {
-  .site-brand > span, .site-login > span { display: inline; }
-  .site-login { padding-inline: .75rem; }
+  .site-brand > span { display: inline; }
   .site-header-actions { gap: .45rem; }
   .site-main-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
