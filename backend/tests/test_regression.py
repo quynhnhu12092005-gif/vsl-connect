@@ -129,7 +129,7 @@ def test_video_type_and_size_limits(monkeypatch, path):
 
 
 def test_invalid_feature_width_and_empty_hands():
-    model = gesture.classifier
+    model = gesture.get_classifier()
     with TestClient(app) as browser:
         for width, code in [(model.input_size - 1, 422), (model.input_size, 200)]:
             response = browser.post(ROOT + '/gesture/predict',

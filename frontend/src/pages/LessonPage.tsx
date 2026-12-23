@@ -56,7 +56,7 @@ export function LessonPage() {
           </div>
 
           <div id={isVideoMode ? 'video-recognition-panel' : 'camera-recognition-panel'} role="tabpanel" aria-labelledby={isVideoMode ? 'video-recognition-tab' : 'camera-recognition-tab'}>
-            <SignDetectionCamera key={recognitionMode} mode={recognitionMode} autoStartCamera={!isVideoMode} />
+            <SignDetectionCamera key={recognitionMode} mode={recognitionMode} />
           </div>
         </main>
       </div>

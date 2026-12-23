@@ -1,5 +1,7 @@
+import { refreshNotifications } from '../notifications/Notifications';
+import { useAuthSession } from '../../context/ThemeContext';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { UserAvatar } from '../../components/common/UserAvatar';
 import { Icon } from '../../components/ui/Icon';
 import { ApiError, apiRequest, useAdminResource, type AuthSession } from '../../services/adminApi';
@@ -104,7 +106,7 @@ function Conversation({ contact, session }: { contact: Contact; session: AuthSes
 
   if (unavailable) return <p className="text-body-sm" role="status">Cuộc trò chuyện không còn khả dụng.</p>;
 
-  return <section className={panel} aria-label={`Trò chuyện với ${contact.display_name}`}>
+  return <section id="friend-conversation" className={panel} aria-label={`Trò chuyện với ${contact.display_name}`}>
     <h2 className="mb-3 text-headline-sm"><ContactName contact={contact} /></h2>
     {more && <button type="button" className={button} disabled={busy} onClick={() => void older()}>Xem tin nhắn cũ hơn</button>}
     <div ref={conversation} className="mt-3 min-h-40 max-h-[45vh] overflow-auto rounded-xl bg-surface-container-low p-3"
@@ -137,16 +139,35 @@ function Conversation({ contact, session }: { contact: Contact; session: AuthSes
 
 function FriendWorkspace({ session }: { session: AuthSession }) {
   const { data, loading, error, refresh } = useAdminResource<Contacts>('/friends');
+  const location = useLocation();
   const [selected, setSelected] = useState<number>();
+  const previousKey = useRef(location.key);
+  useEffect(() => {
+    const friend = location.state?.friend;
+    setSelected(typeof friend === 'number' ? friend : undefined);
+    if (previousKey.current !== location.key && friend !== undefined) refresh();
+    previousKey.current = location.key;
+  }, [location.key, refresh]);
+
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const active = data?.friends.find(friend => friend.id === selected);
+  useEffect(() => {
+    if (active) document.getElementById("friend-conversation")?.scrollIntoView({ block: "nearest" });
+  }, [active?.id]);
 
   useEffect(() => {
-    const timer = setInterval(refresh, 6000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    // A refresh cancels the current request. Wait for it to settle first.
+    if (loading) return;
+    const whenVisible = () => { if (!document.hidden) refresh(); };
+    const timer = window.setTimeout(whenVisible, 6000);
+    document.addEventListener('visibilitychange', whenVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', whenVisible);
+    };
+  }, [loading, refresh]);
 
   async function update(contact: Contact, action: 'accept' | 'decline' | 'cancel' | 'block' | 'unblock') {
     if (busy) return;
@@ -160,6 +181,7 @@ function FriendWorkspace({ session }: { session: AuthSession }) {
         method: action === 'unblock' ? 'DELETE' : 'POST', csrfToken: session.csrf_token,
         body: isBlock ? undefined : { action },
       });
+      refreshNotifications();
       if (action === 'block') setSelected(previous => previous === contact.id ? undefined : previous);
       setNotice({ accept: 'Đã kết bạn.', decline: 'Đã từ chối lời mời.', cancel: 'Đã hủy lời mời.',
         block: 'Đã chặn liên hệ.', unblock: 'Đã bỏ chặn liên hệ.' }[action]);
@@ -224,7 +246,7 @@ function FriendWorkspace({ session }: { session: AuthSession }) {
 }
 
 export function FriendsPage() {
-  const { data: session, loading, error, refresh } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session, loading, error, refresh } = useAuthSession();
   return <div className="mx-auto grid max-w-[1120px] gap-4 px-4 py-8 sm:px-6">
     <h1 className="flex items-center gap-2 text-headline-lg"><Icon name="group" />Bạn bè</h1>
     {session ? <FriendWorkspace key={session.user.id} session={session} /> : loading ?

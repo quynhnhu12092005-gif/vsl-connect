@@ -23,7 +23,7 @@ function getTopicMeta(topic: string): TopicMeta {
 }
 
 export function CommunicationPage() {
-  const { data: signs, loading, error, retry } = useApi<Sign[]>('/api/v1/signs?limit=100');
+  const { data: signs, loading, error, retry } = useApi<Sign[]>('/api/v1/signs?limit=100&offset=0');
   const [selectedTopic, setSelectedTopic] = useState('all');
   const [selectedSignId, setSelectedSignId] = useState<number | null>(null);
   const topics = useMemo(() => {

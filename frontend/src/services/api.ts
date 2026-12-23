@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { readCatalog } from './publicCatalog';
 
 export type Course = { id: number; slug: string; title: string; description: string; difficulty: string };
 export type Lesson = { id: number; title: string; description: string; position: number; video_url: string | null; captions_url: string | null };
@@ -14,11 +15,7 @@ export function useApi<T>(url: string | null) {
     if (!url) return;
     const controller = new AbortController();
     setResult({ url, data: null, loading: true, error: false });
-    fetch(url, { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error('API request failed');
-        return response.json() as Promise<T>;
-      })
+    readCatalog<T>(url, controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setResult({ url, data, loading: false, error: false });
       })

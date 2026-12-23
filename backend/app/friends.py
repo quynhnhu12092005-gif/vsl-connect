@@ -11,6 +11,7 @@ from app.auth import CurrentUser
 from app.dependencies import Db
 from app.friend_models import ContactBlock, DirectMessage, Friendship
 from app.models import User
+from app.notification_models import clear_pair, notify_contact
 from app.room_models import RoomParticipant
 from app.rooms import RoomWriter, lock_room, member_for, utcnow
 
@@ -109,6 +110,7 @@ def invite_from_room(payload: RoomInvite, db: Db, user: RoomWriter):
         relation = Friendship(first_id=pair[0], second_id=pair[1])
         db.add(relation)
     relation.requester_id, relation.status, relation.updated_at = user.id, 'pending', now
+    notify_contact(db, target.user_id, user.id, 'request', now)
     db.commit()
     return {'status': 'pending'}
 
@@ -122,6 +124,9 @@ def decide(other_id: int, payload: FriendDecision, db: Db, user: RoomWriter):
         raise HTTPException(404, 'Lời mời không còn hiệu lực.')
     if (relation.requester_id == user.id) != (payload.action == 'cancel'):
         raise HTTPException(403, 'Bạn không thể thực hiện thao tác này với lời mời.')
+    clear_pair(db, user.id, other_id, 'request')
+    if payload.action == 'accept':
+        notify_contact(db, other_id, user.id, 'accepted', utcnow())
     if payload.action == 'cancel':
         db.delete(relation)
     else:
@@ -142,6 +147,7 @@ def block(other_id: int, db: Db, user: RoomWriter):
         db.add(ContactBlock(blocker_id=user.id, blocked_id=other_id))
     if relation:
         db.delete(relation)
+    clear_pair(db, user.id, other_id)
     db.commit()
 
 
@@ -189,6 +195,7 @@ def send_message(other_id: int, payload: MessageInput, db: Db, user: RoomWriter,
     row = DirectMessage(first_id=pair[0], second_id=pair[1], sender_id=user.id,
         kind=payload.kind, body='/on-tap' if payload.kind == 'review' else payload.body, created_at=now)
     db.add(row)
+    notify_contact(db, other_id, user.id, 'message', now)
     db.flush()
     result = message(row, user.id)
     db.commit()

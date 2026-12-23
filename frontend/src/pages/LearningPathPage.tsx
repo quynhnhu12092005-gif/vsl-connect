@@ -1,3 +1,4 @@
+import { useAuthSession } from '../context/ThemeContext';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { EmptyState, LoadState } from '../components/ui/EmptyState';
@@ -6,7 +7,6 @@ import { ThemeIcon } from '../components/ui/ThemeIcon';
 import { Pagination } from '../components/ui/Pagination';
 import { collectSuggestions, SearchAutocomplete } from '../components/ui/SearchAutocomplete';
 import { type Course, useApi, useDebouncedSearch } from '../services/api';
-import { useAdminResource, type AuthSession } from '../services/adminApi';
 import { ProgressSummary, SaveLoginLink } from '../features/learning/Progress';
 import './learning.css';
 
@@ -26,7 +26,7 @@ function scrollToSection(target: string) {
 
 export function LearningPathPage() {
   const navigate = useNavigate();
-  const { data: session, loading: checkingSession } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session, loading: checkingSession } = useAuthSession();
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const [difficulty, setDifficulty] = useState('');

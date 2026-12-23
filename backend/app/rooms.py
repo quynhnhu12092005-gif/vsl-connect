@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth import CurrentUser
 from app.dependencies import Db
 from app.models import User
+from app.notification_models import notify_room
 from app.room_models import CallRoom, RoomAdmission, RoomEntryLimit, RoomParticipant, RoomRemoval, RoomSignal
 
 router = APIRouter(prefix='/api/v1/rooms', tags=['call rooms'])
@@ -352,6 +353,7 @@ def create_room(payload: CreateInput, db: Db, user: RoomWriter, response: Respon
         hand_raised=False, action_window=now, action_count=0))
     db.flush()
     room.host_participant_id = client_id
+    notify_room(db, room)
     result = state_for(db, room, client_id)
     db.commit()
     response.headers['Cache-Control'] = 'no-store'

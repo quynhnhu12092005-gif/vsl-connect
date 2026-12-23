@@ -1,3 +1,4 @@
+import { NotificationBell } from '../../features/notifications/Notifications';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import vslLogo from '../../assets/vsl-connect-logo-nav.png';
@@ -55,6 +56,7 @@ export function TopNav({ user, checkingSession, sessionError, retrySession, inCa
           : <Link to="/admin" target={inCall ? '_blank' : undefined} rel="noopener" className="site-utility" aria-label="Quản trị" title="Quản trị"><Icon name="admin_panel_settings" /></Link>)}
         <ThemePicker />
         <ThemeToggle />
+        {user && <NotificationBell inCall={inCall} />}
         {user ? (
           <Link to="/tai-khoan" aria-label={`Tài khoản ${displayName}`} title={displayName} className="site-utility">
             <UserAvatar name={displayName} src={user.avatar_url} className="h-8 w-8 text-xs" />

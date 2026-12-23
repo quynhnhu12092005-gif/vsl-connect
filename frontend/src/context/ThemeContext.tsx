@@ -5,6 +5,14 @@ import { useSessionActivity } from '../hooks/useSessionActivity';
 
 export type Theme = 'light' | 'dark';
 
+const SessionContext = createContext<ReturnType<typeof useAdminResource<AuthSession>> | null>(null);
+
+export function useAuthSession() {
+  const value = useContext(SessionContext);
+  if (!value) throw new Error("Missing session provider");
+  return value;
+}
+
 type ThemeContextValue = {
   theme: Theme;
   setTheme: (theme: Theme) => void;
@@ -133,18 +141,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const verifySession = () => {
-      if (document.visibilityState !== 'visible') return;
-      session.refresh();
-      if (canCustomize) refreshSeasonalAppearance();
+    if (!canCustomize) return;
+    const refreshVisibleTheme = () => {
+      if (document.visibilityState === 'visible') refreshSeasonalAppearance();
     };
-    window.addEventListener('focus', verifySession);
-    document.addEventListener('visibilitychange', verifySession);
-    return () => {
-      window.removeEventListener('focus', verifySession);
-      document.removeEventListener('visibilitychange', verifySession);
-    };
-  }, [session.refresh, canCustomize, refreshSeasonalAppearance]);
+    document.addEventListener('visibilitychange', refreshVisibleTheme);
+    return () => document.removeEventListener('visibilitychange', refreshVisibleTheme);
+  }, [canCustomize, refreshSeasonalAppearance]);
 
   const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark');
 
@@ -158,10 +161,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     refreshSeasonalAppearance();
   }
 
-  return <ThemeContext.Provider value={{
+  return <SessionContext.Provider value={session}><ThemeContext.Provider value={{
     theme, setTheme, toggleTheme, siteTheme, setSiteTheme, canCustomize, backgroundMotion, setBackgroundMotion,
     seasonalAppearance, seasonalError, refreshSeasonalAppearance, saveSeasonalAppearance, followSeason: () => updateOverride(null),
-  }}>{children}</ThemeContext.Provider>;
+  }}>{children}</ThemeContext.Provider></SessionContext.Provider>;
 }
 
 export function useTheme() {

@@ -1,3 +1,4 @@
+import { Camera, Video, FileVideo, FileUp, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useGestureDetection } from '../../hooks/useGestureDetection';
 import { Icon } from '../ui/Icon';
@@ -8,7 +9,6 @@ const VIDEO_FILE_EXTENSION = /\.(mp4|m4v|webm|mov|ogv|ogg)$/i;
 
 type SignDetectionCameraProps = {
   mode?: 'video' | 'camera';
-  autoStartCamera?: boolean;
   detectedSign?: string | null;
   confidence?: number | null;
   onCameraReady?: (elements: CameraElements) => void;
@@ -37,14 +37,13 @@ function getVideoLoadError(file: File) {
   return 'Không thể đọc video đã chọn. Hãy thử video MP4 (H.264/AAC) hoặc WebM khác.';
 }
 
-export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, detectedSign = null, confidence = null, onCameraReady, onCameraStop, onDetectionPauseChange }: SignDetectionCameraProps) {
+export function SignDetectionCamera({ mode = 'video', detectedSign = null, confidence = null, onCameraReady, onCameraStop, onDetectionPauseChange }: SignDetectionCameraProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const uploadedVideoUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
-  const hasStartedInitialCameraRef = useRef(false);
   const {
     prediction,
     isModelReady,
@@ -252,12 +251,6 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
     }
   }
 
-  useEffect(() => {
-    if (!autoStartCamera || hasStartedInitialCameraRef.current) return;
-    hasStartedInitialCameraRef.current = true;
-    void enableCamera();
-  }, [autoStartCamera]);
-
   function disableCamera() {
     stopDetection();
     const activeStream = streamRef.current;
@@ -406,13 +399,15 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
     }
   }
 
+  const SourceIcon = isVideoMode ? FileVideo : Video;
+  const ActionIcon = isVideoMode ? FileUp : Camera;
   const shownConfidence = prediction ? confidencePercent : fallbackConfidence;
 
   return (
     <section aria-labelledby="sign-camera-title" className="overflow-hidden rounded-2xl border border-gray-200 bg-surface-card shadow-sm dark:border-slate-700 dark:bg-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 dark:border-slate-800 sm:px-5">
         <div className="flex items-center gap-2.5">
-          <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${isVideoMode ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300'}`}><Icon name={isVideoMode ? 'video_file' : 'videocam'} /></span>
+          <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${isVideoMode ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/10 dark:text-sky-300' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300'}`}><SourceIcon size={20} aria-hidden="true" /></span>
           <div><h2 id="sign-camera-title" className="text-sm font-semibold text-gray-900 dark:text-white">{isVideoMode ? 'Nhận diện bằng video' : 'Nhận diện bằng camera'}</h2><p className="text-xs text-gray-500 dark:text-gray-400">{isVideoMode ? 'Tải video để phân tích ký hiệu' : 'Nhận diện ký hiệu trực tiếp qua webcam'}</p></div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -426,71 +421,23 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
         </div>
       </div>
 
-      {((!cameraActive && !isVideoMode) || (isVideoMode && conversionCandidate)) &&
-      <section aria-label="Tùy chọn nhận diện" className="border-b border-gray-100 p-4 dark:border-slate-800 sm:p-5">
-        {!cameraActive && !isVideoMode && <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-center dark:border-emerald-400/20 dark:bg-emerald-400/5 sm:p-5">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm"><Icon name="videocam" className="text-[24px]" /></span>
-          <h3 id="recognition-mode-title" className="mt-3 text-base font-semibold text-gray-900 dark:text-white">Nhận diện bằng camera</h3>
-          <p className="mx-auto mt-1 max-w-lg text-sm leading-6 text-gray-600 dark:text-gray-300">Cho phép truy cập webcam và đặt tay trong khung hình để nhận diện trực tiếp.</p>
-          <button type="button" onClick={() => void activateCamera()} disabled={starting || !hasCameraSupport} className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900"><Icon name="photo_camera" className="text-[19px]" />{starting ? 'Đang mở camera...' : 'Mở camera'}</button>
-          {!hasCameraSupport && <p role="alert" className="mt-3 text-sm text-amber-800 dark:text-amber-200">Trình duyệt này không hỗ trợ Camera API hoặc trang chưa được mở qua HTTPS.</p>}
-        </div>}
-
-        {isVideoMode && conversionCandidate && <div role="status" className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left dark:border-amber-400/25 dark:bg-amber-400/10">
+      {isVideoMode && conversionCandidate && <section aria-label="Tùy chọn nhận diện" className="border-b border-gray-100 p-4 dark:border-slate-800 sm:p-5">
+        <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left dark:border-amber-400/25 dark:bg-amber-400/10">
           <div className="flex items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white"><Icon name="video_settings" className="text-[21px]" /></span>
             <div className="min-w-0 flex-1">
               <h4 className="text-sm font-semibold text-amber-950 dark:text-amber-100">Video cần chuyển đổi trước khi nhận diện</h4>
               <p className="mt-1 text-xs leading-5 text-amber-900/85 dark:text-amber-100/85">Trình duyệt không đọc được codec của “{conversionCandidate.name}”. Bạn có thể gửi tạm thời video đến máy chủ để chuyển sang MP4 H.264; tệp sẽ được xóa ngay sau khi trả về.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => void convertUnsupportedVideo()} disabled={starting} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900"><Icon name={starting ? 'progress_activity' : 'autorenew'} className={`text-[18px] ${starting ? 'animate-spin' : ''}`} />{starting ? 'Đang chuyển đổi...' : 'Chuyển đổi và nhận diện'}</button>
+                <button type="button" onClick={() => void convertUnsupportedVideo()} disabled={starting} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900"><Icon name={starting ? 'progress_activity' : 'autorenew'} className={`text-[18px] ${starting ? 'motion-safe:animate-spin' : ''}`} />{starting ? 'Đang chuyển đổi...' : 'Chuyển đổi và nhận diện'}</button>
                 <button type="button" onClick={() => { setConversionCandidate(null); setError(''); uploadInputRef.current?.click(); }} disabled={starting} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-amber-300 bg-surface-card px-3 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-400/30 dark:bg-slate-900 dark:text-amber-100 dark:hover:bg-amber-400/10">Chọn video khác</button>
               </div>
             </div>
           </div>
-        </div>}
+        </div>
       </section>}
 
-      {/* {!mediaSource ? <section aria-labelledby="recognition-source-title" className="border-b border-gray-100 p-4 dark:border-slate-800 sm:p-5">
-        <div className="mb-4 text-center">
-          <h3 id="recognition-source-title" className="text-base font-semibold text-gray-900 dark:text-white">Chọn cách nhận diện</h3>
-          <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">Chỉ chọn một nguồn để bắt đầu luyện tập.</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <button type="button" onClick={() => void activateCamera()} disabled={starting || !hasCameraSupport} className="group rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-400/20 dark:bg-emerald-400/5 dark:hover:bg-emerald-400/10">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm"><Icon name="videocam" className="text-[22px]" /></span>
-            <span className="mt-4 block text-sm font-semibold text-gray-900 dark:text-white">Mở camera để nhận diện</span>
-            <span className="mt-1 block text-xs leading-5 text-gray-600 dark:text-gray-300">Sử dụng webcam để nhận diện ký hiệu trực tiếp.</span>
-            <span className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white group-hover:bg-emerald-800"><Icon name="photo_camera" className="text-[18px]" />Mở camera</span>
-          </button>
-          <button type="button" onClick={() => uploadInputRef.current?.click()} disabled={starting} className="group rounded-2xl border border-sky-200 bg-sky-50/70 p-4 text-left transition hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-400/20 dark:bg-sky-400/5 dark:hover:bg-sky-400/10">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-700 text-white shadow-sm"><Icon name="video_file" className="text-[22px]" /></span>
-            <span className="mt-4 block text-sm font-semibold text-gray-900 dark:text-white">Tải video để nhận diện</span>
-            <span className="mt-1 block text-xs leading-5 text-gray-600 dark:text-gray-300">Chọn video có tay rõ trong ít nhất 2 giây. Video được xử lý trên thiết bị.</span>
-            <span className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-sky-700 px-3 py-2 text-xs font-semibold text-white group-hover:bg-sky-800"><Icon name="upload_file" className="text-[18px]" />Chọn video</span>
-          </button>
-        </div>
-        {conversionCandidate && <div role="status" className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left dark:border-amber-400/25 dark:bg-amber-400/10">
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white"><Icon name="video_settings" className="text-[21px]" /></span>
-            <div className="min-w-0 flex-1">
-              <h4 className="text-sm font-semibold text-amber-950 dark:text-amber-100">Video cần chuyển đổi trước khi nhận diện</h4>
-              <p className="mt-1 text-xs leading-5 text-amber-900/85 dark:text-amber-100/85">Trình duyệt không đọc được codec của “{conversionCandidate.name}”. Bạn có thể gửi tạm thời video đến máy chủ để chuyển sang MP4 H.264; tệp sẽ được xóa ngay sau khi trả về.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => void convertUnsupportedVideo()} disabled={starting} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-slate-900"><Icon name={starting ? 'progress_activity' : 'autorenew'} className={`text-[18px] ${starting ? 'animate-spin' : ''}`} />{starting ? 'Đang chuyển đổi...' : 'Chuyển đổi và nhận diện'}</button>
-                <button type="button" onClick={() => { setConversionCandidate(null); setError(''); }} disabled={starting} className="inline-flex min-h-10 items-center justify-center rounded-xl border border-amber-300 bg-surface-card px-3 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-400/30 dark:bg-slate-900 dark:text-amber-100 dark:hover:bg-amber-400/10">Chọn video khác</button>
-              </div>
-            </div>
-          </div>
-        </div>}
-      </section> : <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 bg-gray-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/30 sm:px-5">
-        <span className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${isUploadedVideo ? 'bg-sky-100 text-sky-800 dark:bg-sky-400/10 dark:text-sky-200' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200'}`}><Icon name={isUploadedVideo ? 'video_file' : 'videocam'} className="text-[18px]" />{isUploadedVideo ? `Video: ${uploadedVideoName}` : 'Camera trực tiếp'}</span>
-        <button type="button" onClick={disableCamera} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-gray-200 bg-surface-card px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 dark:border-slate-700 dark:bg-slate-900 dark:text-gray-200 dark:hover:bg-slate-800"><Icon name="switch_video" className="text-[18px]" />Chọn nguồn khác</button>
-      </div>}
-
-      */}
-
-      <div className={`relative aspect-video w-full overflow-hidden bg-gray-950 ${isVideoMode && !cameraActive ? 'min-h-[15rem]' : ''}`}
+      <div className={`relative aspect-video w-full overflow-hidden bg-gray-950 ${!cameraActive ? 'min-h-[15rem]' : ''}`}
         onDragOver={event => { if (isVideoMode && !cameraActive) { event.preventDefault(); event.dataTransfer.dropEffect = starting ? 'none' : 'copy'; } }}
         onDrop={event => {
           if (!isVideoMode || cameraActive) return;
@@ -523,22 +470,17 @@ export function SignDetectionCamera({ mode = 'video', autoStartCamera = false, d
             </div>
             {detectionPaused && <span className="shrink-0 rounded-full border border-amber-300/30 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-100">Nhận diện tạm dừng</span>}
           </div>
-        </> : isVideoMode ? <button type="button" onClick={() => uploadInputRef.current?.click()} disabled={starting}
-          aria-label="Chọn video để nhận diện" aria-busy={starting}
+        </> : <button type="button" onClick={() => isVideoMode ? uploadInputRef.current?.click() : void activateCamera()}
+          disabled={starting || (!isVideoMode && !hasCameraSupport)}
+          aria-label={isVideoMode ? "Chọn video để nhận diện" : "Mở camera để nhận diện"} aria-busy={starting}
           className="group absolute inset-0 flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(14,165,233,0.14),transparent_65%)] px-4 py-4 text-center transition-colors hover:bg-sky-950/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-sky-300 disabled:cursor-wait">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-sky-200 sm:h-14 sm:w-14"><Icon name={starting ? 'progress_activity' : 'video_file'} className={`text-[28px] ${starting ? 'animate-spin' : ''}`} /></span>
-          <span className="mt-3 text-base font-semibold text-white">{starting ? 'Đang chuẩn bị video…' : 'Tải video để bắt đầu nhận diện'}</span>
-          <span className="mt-1 max-w-sm text-xs leading-5 text-gray-300 sm:text-sm">Chọn hoặc kéo thả video có động tác tay rõ trong ít nhất 2 giây.</span>
-          {!starting && <span className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors group-hover:bg-sky-600"><Icon name="upload_file" className="text-[19px]" />Chọn video</span>}
-        </button> : <div className="absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(16,185,129,0.12),transparent_60%)] px-5 text-center">
-          <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-surface-card/[0.06] text-emerald-200"><Icon name="videocam_off" className="text-[28px]" /></span>
-          <p className="mt-4 text-base font-semibold text-white">Đang chuẩn bị camera</p>
-          <p className="mt-1 max-w-sm text-sm leading-relaxed text-gray-300">Camera sẽ hiển thị sau khi bạn cho phép truy cập webcam.</p>
-          {!isVideoMode && !hasCameraSupport && <p role="alert" className="mt-3 text-sm text-amber-200">Trình duyệt này không hỗ trợ Camera API hoặc trang chưa được mở qua HTTPS.</p>}
-          {activeError && <p role="alert" className="mt-3 max-w-md text-sm leading-relaxed text-rose-200">{activeError}</p>}
-        </div>}
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-sky-200 sm:h-14 sm:w-14">{starting ? <LoaderCircle aria-hidden="true" size={28} className="motion-safe:animate-spin" /> : <SourceIcon aria-hidden="true" size={28} />}</span>
+          <span className="mt-3 text-base font-semibold text-white">{isVideoMode ? (starting ? 'Đang chuẩn bị video…' : 'Tải video để bắt đầu nhận diện') : (starting ? 'Đang mở camera…' : 'Mở camera để bắt đầu nhận diện')}</span>
+          <span className="mt-1 max-w-sm text-xs leading-5 text-gray-300 sm:text-sm">{isVideoMode ? 'Chọn hoặc kéo thả video có động tác tay rõ trong ít nhất 2 giây.' : 'Cho phép truy cập camera và đặt tay trong khung hình để nhận diện ký hiệu.'}</span>
+          {!starting && (isVideoMode || hasCameraSupport) && <span className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors group-hover:bg-sky-600"><ActionIcon aria-hidden="true" size={19} />{isVideoMode ? "Chọn video" : "Mở camera"}</span>}
+        </button>}
       </div>
-      {isVideoMode && !cameraActive && activeError && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-100">{activeError}</p>}
+      {!cameraActive && (activeError || (!isVideoMode && !hasCameraSupport)) && <p role="alert" className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-100">{activeError || "Trình duyệt này không hỗ trợ camera hoặc trang chưa được mở qua HTTPS."}</p>}
 
       {isUploadedVideo && <section aria-labelledby="uploaded-video-result-title" aria-live="polite" className="border-t border-sky-100 bg-sky-50/70 px-4 py-4 dark:border-sky-400/15 dark:bg-sky-400/5 sm:px-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

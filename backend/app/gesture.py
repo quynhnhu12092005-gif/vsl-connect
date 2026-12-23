@@ -16,14 +16,20 @@ from pydantic import BaseModel, Field
 import numpy as np
 from starlette.background import BackgroundTask
 
-try:
-    import cv2
-    import mediapipe as mp
-except ImportError:
-    cv2 = None
-    mp = None
+# Keep auth and catalog cold starts independent of inference libraries.
+def get_classifier():
+    from app.ml.model import classifier
+    return classifier
 
-from app.ml.model import classifier
+
+def _vision_modules():
+    try:
+        import cv2
+        import mediapipe as mp
+    except ImportError:
+        return None, None
+    return cv2, mp
+
 
 router = APIRouter(prefix="/api/v1/gesture", tags=["Gesture Recognition"])
 logger = logging.getLogger(__name__)
@@ -231,6 +237,7 @@ def evaluate_dual_orientation(
     """
     seq_flipped = flip_sequence_mirror(seq_orig)
 
+    classifier = get_classifier()
     pred_orig = classifier.predict(seq_orig)
     pred_flipped = classifier.predict(seq_flipped)
 
@@ -468,6 +475,7 @@ def extract_keypoints_from_image(image_bgr: np.ndarray, detector) -> tuple[np.nd
     Chuẩn hóa kích thước khung hình (resize max_w=640, giữ aspect ratio),
     chuyển chuẩn BGR -> RGB và trích xuất keypoints qua MediaPipe (Hands 126 hoặc Holistic 177).
     """
+    import cv2
     h, w = image_bgr.shape[:2]
     frame = image_bgr
     if w > 640:
@@ -643,6 +651,7 @@ def shared_inference_pipeline(
     )
 
     # 5. Co giãn tuyến tính về đúng 60 frames (TUYỆT ĐỐI KHÔNG zero-padding)
+    classifier = get_classifier()
     seq_resampled = resample_sequence(trimmed, target_len=classifier.seq_len)
 
     # 6. Tính thống kê min/max/mean sau chuẩn hóa (slot-based zero-masking)
@@ -690,6 +699,7 @@ def extract_video_raw_sequence(video_path: Path) -> tuple[np.ndarray, int, int, 
     model_complexity=0, min_detection_confidence=0.3, min_tracking_confidence=0.3).
     Trả về: (raw_sequence, total_frames, valid_hand_frames, video_meta).
     """
+    cv2, mp = _vision_modules()
     if cv2 is None or mp is None:
         logger.error("OpenCV hoặc MediaPipe chưa được cài đặt trong môi trường này.")
         raise HTTPException(
@@ -697,6 +707,7 @@ def extract_video_raw_sequence(video_path: Path) -> tuple[np.ndarray, int, int, 
             detail="OpenCV và MediaPipe chưa được cài đặt trên máy chủ để xử lý video trực tiếp.",
         )
 
+    classifier = get_classifier()
     cap = cv2.VideoCapture(str(video_path))
     if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
         try:
@@ -824,6 +835,8 @@ def process_camera_frames(frames: list[np.ndarray], source_name: str = "Camera")
     2. Chuyển sang mảng numpy và xử lý bằng shared_inference_pipeline.
     3. Trả về kết quả Top-1 kèm log terminal chi tiết.
     """
+    classifier = get_classifier()
+    cv2, mp = _vision_modules()
     if cv2 is None or mp is None or not frames:
         return {
             "label_id": "-1",
@@ -1017,6 +1030,7 @@ def convert_126_to_177(sequence_126: np.ndarray) -> np.ndarray:
 )
 def predict_gesture(payload: GesturePredictRequest, response: Response):
     # 1. Kiểm tra độ dài chuỗi frames
+    classifier = get_classifier()
     if len(payload.sequence) != classifier.seq_len:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1218,6 +1232,7 @@ def predict_camera_frames(payload: GestureCameraFramesRequest, response: Respons
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Danh sách frames không được rỗng.")
 
     started_at = perf_counter()
+    import cv2
     bgr_frames: list[np.ndarray] = []
     for b64_str in payload.frames:
         try:
@@ -1260,6 +1275,7 @@ def predict_camera_clip(
     video_file: UploadFile = File(...),
     response: Response = None,
 ):
+    import cv2
     temporary_directory = Path(tempfile.mkdtemp(prefix="vsl-camera-clip-"))
     suffix = Path(video_file.filename or "").suffix.lower() or ".webm"
     input_path = temporary_directory / f"camera_clip{suffix}"

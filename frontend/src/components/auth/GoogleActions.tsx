@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, startGoogleLogin, useAdminResource } from '../../services/adminApi';
+import { apiRequest, startGoogleLogin } from '../../services/adminApi';
 import { Icon } from '../ui/Icon';
 
 export function GoogleIcon({ className = 'h-5 w-5' }: { className?: string }) {
@@ -82,7 +82,6 @@ export function GoogleError() {
 }
 
 export function GoogleAction({ mode, csrfToken, className = '', label: customLabel }: { mode: 'login' | 'admin' | 'link'; csrfToken?: string; className?: string; label?: string }) {
-  const { data, loading, error } = useAdminResource<{ configured: boolean; oauth_configured: boolean; email_configured: boolean }>('/auth/google/status');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -100,7 +99,6 @@ export function GoogleAction({ mode, csrfToken, className = '', label: customLab
     }
   }
 
-  const configured = (mode === 'link' ? data?.configured : data?.oauth_configured) === true;
   const label = mode === 'link'
     ? 'Liên kết tài khoản Google'
     : mode === 'admin'
@@ -112,15 +110,12 @@ export function GoogleAction({ mode, csrfToken, className = '', label: customLab
       <button
         type="button"
         onClick={start}
-        disabled={busy || loading || !configured}
+        disabled={busy}
         className="flex w-full items-center justify-center gap-3 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-3 text-label-md shadow-card transition-all hover:bg-surface-container-low hover:shadow-lift active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
       >
         <GoogleIcon className="h-5 w-5 shrink-0" />
         <span>{busy ? 'Đang chuyển đến Google...' : customLabel || label}</span>
       </button>
-      {loading && <p className="mt-2 text-center text-body-sm text-on-surface-variant">Đang kiểm tra cấu hình Google...</p>}
-      {!loading && !configured && <p className="mt-2 text-center text-body-sm text-on-surface-variant">{data?.oauth_configured ? 'Máy chủ chưa cấu hình gửi mã xác thực qua email.' : 'Đăng nhập Google chưa được cấu hình trên máy chủ.'}</p>}
-      {error && <p role="alert" className="mt-2 text-center text-body-sm text-error">Không thể kiểm tra cấu hình Google.</p>}
       {message && <p role="alert" className="mt-2 text-center text-body-sm text-error">{message}</p>}
     </div>
   );

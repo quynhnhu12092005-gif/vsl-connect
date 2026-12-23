@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { clearCatalog } from './publicCatalog';
 
 export type Role = 'learner' | 'admin';
 
@@ -131,6 +132,7 @@ function notifySessionChanged(session?: AuthSession | null) {
 }
 
 export async function apiRequest<T>(path: string, { method = 'GET', body, csrfToken, signal, googleTabLogin }: RequestOptions = {}): Promise<T> {
+  const requestRevision = sessionRevision;
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
@@ -145,9 +147,10 @@ export async function apiRequest<T>(path: string, { method = 'GET', body, csrfTo
     signal,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (response.ok && method !== 'GET' && path.startsWith('/admin/')) clearCatalog();
   if (response.status === 204) return undefined as T;
   const payload = await response.json().catch(() => null) as { detail?: unknown } | null;
-  if (response.status === 401 && path !== '/auth/me' && path !== '/auth/login') notifySessionChanged(null);
+  if (response.status === 401 && requestRevision === sessionRevision && path !== '/auth/me' && path !== '/auth/login') notifySessionChanged(null);
   if (!response.ok) throw new ApiError(response.status, typeof payload?.detail === 'string' ? payload.detail : 'Dữ liệu chưa hợp lệ hoặc không thể hoàn tất yêu cầu.');
   return payload as T;
 }
@@ -270,8 +273,10 @@ export function useAdminResource<T>(path: string, enabled = true): ResourceState
     if (!enabled || path !== '/auth/me') return;
     function onSessionChange(event: Event) {
       const session = (event as CustomEvent<{ session?: AuthSession | null }>).detail?.session;
-      if (session !== undefined) setData(session as T | null);
-      refresh();
+      if (session === undefined) return refresh();
+      setData(session as T | null);
+      setLoading(false);
+      setError(null);
     }
     function onAuthStorage(event: StorageEvent) {
       if (event.key !== AUTH_CHANGE_KEY) return;
@@ -281,7 +286,8 @@ export function useAdminResource<T>(path: string, enabled = true): ResourceState
       setLoading(true);
       refresh();
     }
-    function onResume() {
+    function onResume(event: Event) {
+      if (event.type === 'pageshow' && !(event as PageTransitionEvent).persisted) return;
       if (document.visibilityState === 'visible') refresh();
     }
     window.addEventListener(SESSION_EVENT, onSessionChange);
@@ -306,7 +312,7 @@ export function useAdminResource<T>(path: string, enabled = true): ResourceState
       return;
     }
     const controller = new AbortController();
-    setLoading(true);
+    if (path !== '/auth/me') setLoading(true);
     setError(null);
     const request = path === '/auth/me' ? getSession(controller.signal) as Promise<T> : apiRequest<T>(path, { signal: controller.signal });
     request

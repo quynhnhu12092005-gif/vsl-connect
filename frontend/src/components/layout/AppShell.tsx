@@ -1,8 +1,9 @@
+import { useAuthSession } from '../../context/ThemeContext';
 import { useCallback, useState } from 'react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { AnimatedBackdrop } from '../common/AnimatedBackdrop';
 import { useTheme } from '../../context/ThemeContext';
-import { useAdminResource, type AuthSession } from '../../services/adminApi';
+import { type AuthSession } from '../../services/adminApi';
 import { MeetingRoomPage } from '../../features/rooms/MeetingRoomPage';
 import { readRoomCode, roomPath, ROOMS_PATH } from '../../features/rooms/roomApi';
 import { Footer } from './Footer';
@@ -34,7 +35,7 @@ export function AppShell() {
   const displayedRoom = activeRoom ?? requestedRoom;
   const minimized = !!activeRoom && activeRoom !== requestedRoom;
   const { siteTheme } = useTheme();
-  const { data: session, loading, error: sessionError, refresh: retrySession, setData: setSession } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session, loading, error: sessionError, refresh: retrySession, setData: setSession } = useAuthSession();
   return (
     <div className={`site-shell ${pathname === '/' && siteTheme !== 'default' ? 'site-shell--compact-home' : ''} flex min-h-screen flex-col bg-surface-app text-body-md text-on-surface`}>
       {siteTheme !== 'default' && pathname !== '/luyen-tap' && <AnimatedBackdrop />}

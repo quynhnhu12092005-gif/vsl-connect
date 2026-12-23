@@ -1,3 +1,4 @@
+import { NotificationSettings } from '../notifications/Notifications';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { GoogleError, GoogleSuccess } from '../../components/auth/GoogleActions';
@@ -33,6 +34,7 @@ export function AccountProfile({ session, onSessionChange, onSignOut, error }: {
     <section className="account-identity" aria-label="Hồ sơ cá nhân"><UserAvatar name={user.display_name} src={user.avatar_url} className="h-20 w-20 text-2xl sm:h-24 sm:w-24" /><div><span className="account-role"><Icon name={user.role === 'admin' ? 'admin_panel_settings' : 'school'} />{user.role === 'admin' ? 'Quản trị viên' : 'Học viên'}</span><h2>{user.display_name}</h2><p>{user.email}</p></div><span className="account-identity-decoration" aria-hidden="true"><Icon name="sign_language" /></span></section>
     <div className="account-columns"><div className="account-avatar-column"><AvatarEditor user={user} csrfToken={session.csrf_token} onSaved={updated => onSessionChange({ ...session, user: updated })} onBusyChange={setAvatarBusy} /><PasswordSettings session={session} onSaved={onSessionChange} /></div>
       <div className="account-details-column"><div className="account-profile-group"><ProfileDetails session={session} onSaved={onSessionChange} /><p className="account-field-hint account-joined">Ngày tham gia: {joined}</p></div>
+        <NotificationSettings key={user.id} session={session} />
         <GoogleAccountSettings session={session} onSaved={onSessionChange} />
         <section className="account-card account-signout"><h2>Phiên đăng nhập</h2><button type="button" disabled={avatarBusy || signingOut} onClick={async () => { setSigningOut(true); try { await onSignOut(); } finally { setSigningOut(false); } }} className="account-button account-button--quiet"><Icon name="logout" />{signingOut ? 'Đang đăng xuất…' : 'Đăng xuất'}</button></section>
       </div>

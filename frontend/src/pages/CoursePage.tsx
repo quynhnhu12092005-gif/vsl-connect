@@ -1,3 +1,4 @@
+import { useAuthSession } from '../context/ThemeContext';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { EmptyState, LoadState } from '../components/ui/EmptyState';
@@ -12,7 +13,7 @@ const PAGE_SIZE = 20;
 
 export function CoursePage() {
   const { slug = '' } = useParams();
-  const { data: session, loading, error } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session, loading, error } = useAuthSession();
   return <CourseContent key={JSON.stringify([slug, session?.user.id])} slug={slug} session={session} checkingSession={loading && !error} />;
 }
 

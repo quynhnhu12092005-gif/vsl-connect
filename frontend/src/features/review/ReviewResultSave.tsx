@@ -1,3 +1,4 @@
+import { useAuthSession } from '../../context/ThemeContext';
 import { useState } from 'react';
 import { SaveLoginLink } from '../learning/Progress';
 import { apiRequest, useAdminResource, type AuthSession } from '../../services/adminApi';
@@ -19,7 +20,7 @@ function readPending(): Pending | null {
 }
 
 export function ReviewResultSave({ result }: { result: RoundResult }) {
-  const { data: session, loading } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session, loading } = useAuthSession();
   const [round] = useState<Pending>(() => ({
     id: crypto.randomUUID(),
     result: { mode: result.mode, score: result.score, correct: result.correct, mistakes: result.mistakes, seconds: Math.floor(result.seconds) },
@@ -57,7 +58,7 @@ function SaveResult({ round, session, onSaved }: { round: Pending; session: Auth
 }
 
 export function ReviewHistory() {
-  const { data: session } = useAdminResource<AuthSession>('/auth/me');
+  const { data: session } = useAuthSession();
   return session ? <AccountReviewHistory key={session.user.id} session={session} /> : null;
 }
 

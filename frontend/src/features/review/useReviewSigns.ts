@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Sign } from '../../services/api';
+import { readCatalog } from '../../services/publicCatalog';
 
 export function useReviewSigns() {
   const [data, setData] = useState<Sign[]>([]);
@@ -13,9 +14,8 @@ export function useReviewSigns() {
     async function load() {
       const signs = new Map<number, Sign>();
       for (let offset = 0; ; offset += 100) {
-        const response = await fetch(`/api/v1/signs?limit=100&offset=${offset}`, { signal: controller.signal });
-        if (!response.ok) throw new Error('Could not load review signs');
-        const page = await response.json() as Sign[];
+        const page = await readCatalog<Sign[]>(`/api/v1/signs?limit=100&offset=${offset}`, controller.signal);
+        if (controller.signal.aborted) return;
         page.forEach(sign => signs.set(sign.id, sign));
         if (page.length < 100) break;
       }

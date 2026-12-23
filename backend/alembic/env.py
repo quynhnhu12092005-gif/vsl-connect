@@ -7,6 +7,7 @@ from app.db import Base, get_connect_args, get_database_url
 import app.models  # noqa: F401 - register tables for autogenerate
 import app.room_models  # noqa: F401 - register call room tables
 import app.friend_models  # noqa: F401 - register contact and message tables
+import app.notification_models  # noqa: F401 - register notification tables
 
 config = context.config
 if config.config_file_name:
