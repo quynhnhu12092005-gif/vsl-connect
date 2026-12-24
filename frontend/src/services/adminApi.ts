@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { clearCatalog } from './publicCatalog';
+import { createSessionPresence, matchesOpenSession, openSessions } from './sessionPresence';
 
 export type Role = 'learner' | 'admin';
 
@@ -86,9 +87,12 @@ try { tabSessionToken = sessionStorage.getItem(TAB_SESSION_KEY); } catch { /* St
 let pendingSession: Promise<AuthSession> | undefined;
 let sessionRevision = 0;
 let sessionMutation: Promise<unknown> = Promise.resolve();
+const updatePresence = createSessionPresence();
+window.addEventListener('pagehide', () => updatePresence(null));
 
 function setTabSession(token: string | null) {
   tabSessionToken = token;
+  updatePresence(token);
   try {
     if (token) sessionStorage.setItem(TAB_SESSION_KEY, token);
     else sessionStorage.removeItem(TAB_SESSION_KEY);
@@ -137,7 +141,7 @@ export async function apiRequest<T>(path: string, { method = 'GET', body, csrfTo
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
   if (googleTabLogin) headers['X-VSL-Tab-Login'] = '1';
-  const canSendCookies = tabSessionToken || (path === '/auth/me' && googleReturnState()) || path === '/auth/login' ||
+  const canSendCookies = tabSessionToken || path === '/auth/me' || path === '/auth/login' ||
     path === '/auth/register' || path.startsWith('/auth/register/') || path.startsWith('/auth/google/');
   const response = await fetch(`/api/v1${path}`, {
     method,
@@ -159,19 +163,23 @@ async function restoreSession(): Promise<AuthSession> {
   const expectedToken = tabSessionToken;
   const googleState = googleReturnState();
   const revision = sessionRevision;
-  if (!expectedToken && !googleState) throw new ApiError(401, 'Bạn cần đăng nhập trong tab này.');
+  const peers = !expectedToken && !googleState && !new URLSearchParams(window.location.search).has('google_success')
+    ? await openSessions() : [];
+  if (!expectedToken && !googleState && !peers.length) throw new ApiError(401, 'Bạn cần đăng nhập trong tab này.');
   for (let attempt = 0; ; attempt++) {
     try {
+      if (revision !== sessionRevision) throw new DOMException('Aborted', 'AbortError');
       const session = await apiRequest<AuthSession>('/auth/me', { signal: AbortSignal.timeout(12_000) });
       if (!session?.user || !session.csrf_token) throw new Error('Không nhận được thông tin phiên.');
+      const inherited = peers.length > 0 && await matchesOpenSession(peers, session.csrf_token);
       if (revision !== sessionRevision) throw new DOMException('Aborted', 'AbortError');
       if (googleState) {
         sessionStorage.removeItem(GOOGLE_RETURN_KEY);
         window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-        setTabSession(session.csrf_token);
-      } else if (session.csrf_token !== expectedToken) {
+      } else if (!inherited && session.csrf_token !== expectedToken) {
         throw new ApiError(401, 'Phiên của tab này không còn hợp lệ.');
       }
+      setTabSession(session.csrf_token);
       return session;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
@@ -280,6 +288,7 @@ export function useAdminResource<T>(path: string, enabled = true): ResourceState
     }
     function onAuthStorage(event: StorageEvent) {
       if (event.key !== AUTH_CHANGE_KEY) return;
+      updatePresence(null);
       pendingSession = undefined;
       sessionRevision++;
       setData(null);
