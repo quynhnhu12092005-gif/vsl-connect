@@ -1,14 +1,12 @@
-from collections import deque
 import base64
 import logging
 import os
 import shutil
 import subprocess
 import tempfile
-from threading import Lock
-from time import monotonic, perf_counter
+from time import perf_counter
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Literal
 
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
@@ -42,100 +40,19 @@ CONFIDENCE_THRESHOLD = float(os.getenv("GESTURE_CONFIDENCE_THRESHOLD", "0.50"))
 MIN_HAND_FRAMES = 6
 
 
-class TemporalPredictionSmoother:
-    """Bộ lọc làm mượt kết quả theo thời gian cho luồng camera realtime, tránh nhảy chữ liên tục."""
+# Display mirroring is independent of the input orientation.
+ORIENTATION = os.getenv("GESTURE_ORIENTATION", "original").lower()
+if ORIENTATION not in {"original", "flipped"}:
+    raise ValueError("GESTURE_ORIENTATION must be original or flipped")
 
-    def __init__(self, window_size: int = 4, min_hits: int = 2, ttl_seconds: float = 2.5):
-        self._window: deque[tuple[float, str, str, float]] = deque(maxlen=window_size)
-        self._min_hits = min_hits
-        self._ttl_seconds = ttl_seconds
-        self._lock = Lock()
-        self._last_emitted: tuple[str, str, float, list[dict[str, Any]]] | None = None
-        self._miss_streak = 0
+InputStage = Literal["sampled", "raw"]
 
-    def update(self, pred: dict[str, Any]) -> dict[str, Any]:
-        now = monotonic()
-        label_id = str(pred.get("label_id", "-1"))
-        label_name = str(pred.get("label_name", "Không phát hiện ký hiệu"))
-        confidence = float(pred.get("confidence", 0.0))
-        top_predictions = list(pred.get("top_predictions", []))
-
-        with self._lock:
-            if self._window and (now - self._window[-1][0]) > self._ttl_seconds:
-                self._window.clear()
-                self._last_emitted = None
-                self._miss_streak = 0
-
-            self._window.append((now, label_id, label_name, confidence))
-
-            if label_id == "-1":
-                self._miss_streak += 1
-                if self._miss_streak == 1 and self._last_emitted is not None:
-                    prev_id, prev_name, prev_conf, prev_top = self._last_emitted
-                    return {
-                        "label_id": prev_id,
-                        "label_name": prev_name,
-                        "confidence": round(prev_conf, 4),
-                        "top_predictions": prev_top,
-                    }
-                self._last_emitted = None
-                return {
-                    "label_id": "-1",
-                    "label_name": label_name,
-                    "confidence": round(confidence, 4),
-                    "top_predictions": top_predictions,
-                }
-
-            self._miss_streak = 0
-            counts: dict[str, list[tuple[str, float]]] = {}
-            for _, lid, lname, lconf in self._window:
-                if lid != "-1":
-                    counts.setdefault(lid, []).append((lname, lconf))
-
-            current_hits = counts.get(label_id, [])
-            # Nếu chưa có nhãn đang giữ, hoặc nhãn mới lặp lại >= min_hits, hoặc độ tin cậy đủ cao (>= 0.70):
-            # phát ra ngay để không bị nuốt mất lần dự đoán đầu tiên của mỗi cử chỉ.
-            if (
-                self._last_emitted is None
-                or len(current_hits) >= self._min_hits
-                or confidence >= 0.70
-            ):
-                avg_conf = sum(c for _, c in current_hits) / len(current_hits)
-                self._last_emitted = (label_id, label_name, avg_conf, top_predictions)
-                return {
-                    "label_id": label_id,
-                    "label_name": label_name,
-                    "confidence": round(avg_conf, 4),
-                    "top_predictions": top_predictions,
-                }
-
-            # Nếu đang giữ một nhãn ổn định khác trong cửa sổ, giữ nguyên 1 nhịp để chống nhảy chữ
-            prev_id, prev_name, prev_conf, prev_top = self._last_emitted
-            if len(counts.get(prev_id, [])) >= self._min_hits:
-                return {
-                    "label_id": prev_id,
-                    "label_name": prev_name,
-                    "confidence": round(prev_conf, 4),
-                    "top_predictions": prev_top,
-                }
-
-            self._last_emitted = (label_id, label_name, confidence, top_predictions)
-            return {
-                "label_id": label_id,
-                "label_name": label_name,
-                "confidence": round(confidence, 4),
-                "top_predictions": top_predictions,
-            }
-
-
-camera_prediction_smoother = TemporalPredictionSmoother()
 
 class GesturePredictRequest(BaseModel):
-    # Nhận vào mảng 2 chiều: 60 frames, mỗi frame 126 (2 tay từ frontend) hoặc 177 (Holistic 2 tay + 17 pose)
-    sequence: List[List[float]] = Field(
-        ...,
-        description="Mảng 60 khung hình liên tiếp, mỗi khung hình gồm 126 hoặc 177 tọa độ (x, y, z)"
-    )
+    # Existing clients of /predict already supply a sampled sequence.
+    input_stage: InputStage = "sampled"
+    sequence: List[List[float]] = Field(min_length=1, max_length=600)
+
 
 class GestureCameraFramesRequest(BaseModel):
     frames: List[str] = Field(
@@ -179,6 +96,12 @@ def resample_sequence(frames: np.ndarray, target_len: int = 60) -> np.ndarray:
     weights = (indices - low_idx)[:, np.newaxis]
 
     resampled = (1.0 - weights) * frames[low_idx] + weights * frames[high_idx]
+    # At a visibility boundary use the nearest observation, never blend a hand with zeros.
+    for start in (0, 63):
+        hand = frames[:, start:start + 63]
+        visible = np.any(hand != 0, axis=1)
+        boundary = visible[low_idx] != visible[high_idx]
+        resampled[boundary, start:start + 63] = hand[np.rint(indices[boundary]).astype(int)]
     return resampled.astype(np.float32)
 
 
@@ -223,199 +146,22 @@ def flip_sequence_mirror(seq: np.ndarray) -> np.ndarray:
     return seq_flipped
 
 
-def evaluate_dual_orientation(
-    seq_orig: np.ndarray,
-    source_name: str = "Pipeline",
-    prefer_original: bool = False,
-) -> tuple[dict, str, dict, dict]:
-    """
-    Dự đoán song song trên chuỗi gốc (original) và chuỗi lật đối xứng (flipped) để giải quyết
-    triệt để lỗi lệch chiều (mirror webcam vs video gốc):
-    - Chạy classifier.predict trên cả 2 chuỗi.
-    - So sánh kết quả và chọn chiều có độ tin cậy cao hơn, hoặc loại bỏ non-sign.
-    - Trả về (best_pred, chosen_orientation, pred_orig, pred_flipped).
-    """
-    seq_flipped = flip_sequence_mirror(seq_orig)
-
-    classifier = get_classifier()
-    pred_orig = classifier.predict(seq_orig)
-    pred_flipped = classifier.predict(seq_flipped)
-
-    orig_conf = pred_orig.get("confidence", 0.0)
-    flip_conf = pred_flipped.get("confidence", 0.0)
-    orig_lbl = pred_orig.get("label_name", "").lower()
-    flip_lbl = pred_flipped.get("label_name", "").lower()
-
-    orig_is_nonsign = orig_lbl in ["non-sign", "không phát hiện ký hiệu"]
-    flip_is_nonsign = flip_lbl in ["non-sign", "không phát hiện ký hiệu"]
-
-    if orig_is_nonsign and not flip_is_nonsign:
-        best_pred = pred_flipped
-        chosen = "flipped"
-    elif flip_is_nonsign and not orig_is_nonsign:
-        best_pred = pred_orig
-        chosen = "original"
-    else:
-        if prefer_original:
-            if flip_conf > orig_conf + 0.15:
-                best_pred = pred_flipped
-                chosen = "flipped"
-            else:
-                best_pred = pred_orig
-                chosen = "original"
-        else:
-            if flip_conf > orig_conf:
-                best_pred = pred_flipped
-                chosen = "flipped"
-            else:
-                best_pred = pred_orig
-                chosen = "original"
-
-    return best_pred, chosen, pred_orig, pred_flipped
-
-
-def format_top3(pred: dict) -> str:
-    """Định dạng chuỗi Top-3 dự đoán kèm xác suất để in ra log terminal."""
-    top3 = pred.get("top3", [])
-    if not top3:
-        return f"{pred.get('label_name', 'N/A')} ({pred.get('confidence', 0.0)*100:.1f}%)"
-    return " | ".join(
-        [f"#{idx+1}: {item['label_name']} ({item['confidence']*100:.1f}%)" for idx, item in enumerate(top3)]
-    )
-
-
-# ==============================================================================
-# HÀM TRÍCH XUẤT VÀ CĂN CHỈNH TỌA ĐỘ BÀN TAY (ĐỒNG BỘ 100% VỚI NORMALIZATION.NPZ)
-# ==============================================================================
-def calculate_landmark_displacement(prev_frame: np.ndarray, curr_frame: np.ndarray) -> float:
-    """
-    Tính vận tốc di chuyển trung bình (Euclidean displacement) của các điểm keypoints bàn tay giữa 2 frames liên tiếp.
-    Chỉ tính trên các điểm được phát hiện (tọa độ khác 0) ở cả hai frame.
-    """
-    if len(prev_frame) != len(curr_frame) or len(prev_frame) < 126:
-        return 0.0
-
-    prev_xy = prev_frame[:126].reshape(-1, 3)[:, :2]
-    curr_xy = curr_frame[:126].reshape(-1, 3)[:, :2]
-
-    valid_prev = (prev_xy[:, 0] != 0.0) | (prev_xy[:, 1] != 0.0)
-    valid_curr = (curr_xy[:, 0] != 0.0) | (curr_xy[:, 1] != 0.0)
-    valid_both = valid_prev & valid_curr
-
-    if not np.any(valid_both):
-        return 0.0
-
-    diff = curr_xy[valid_both] - prev_xy[valid_both]
-    dists = np.sqrt(np.sum(diff ** 2, axis=1))
-    return float(np.mean(dists))
-
-
-def trim_static_boundary_frames(
-    frames: np.ndarray,
-    min_displacement: float = 0.006,
-    min_remaining_frames: int = 6,
-) -> tuple[np.ndarray, int, int]:
-    """
-    Loại bỏ các frame đứng yên (displacement < min_displacement) ở đầu và cuối chuỗi cử chỉ
-    trước khi nội suy về 60 frames. Giúp loại bỏ giai đoạn chuẩn bị giơ tay hoặc giữ tay bất động.
-    """
-    N = len(frames)
-    if N <= min_remaining_frames:
-        return frames, 0, 0
-
-    displacements = [
-        calculate_landmark_displacement(frames[i], frames[i + 1])
-        for i in range(N - 1)
-    ]
-
-    start_idx = 0
-    while start_idx < len(displacements) and displacements[start_idx] < min_displacement:
-        start_idx += 1
-
-    end_idx = N - 1
-    while end_idx > start_idx and (end_idx - 1) < len(displacements) and displacements[end_idx - 1] < min_displacement:
-        end_idx -= 1
-
-    trimmed_len = end_idx - start_idx + 1
-    if trimmed_len >= min_remaining_frames:
-        return frames[start_idx : end_idx + 1], start_idx, (N - 1 - end_idx)
-
-    return frames, 0, 0
-
-
-def interpolate_missing_hand_gaps(sequence: np.ndarray, max_gap: int = 4) -> np.ndarray:
-    """
-    Nội suy lấp khoảng trống các frame bị mất tay giữa chừng (Gap Interpolation).
-    Nếu ở giữa chuỗi động tác có 1 đến 4 frames liên tiếp bị mất dấu bàn tay (do vung tay nhanh / motion blur),
-    KHÔNG được điền số 0 vào các frame đó.
-    Dùng nội suy tuyến tính (linear interpolation) nối thẳng tọa độ từ frame có tay liền trước sang frame có tay
-    liền sau, giữ mượt đường đi của bàn tay trước khi co giãn về 60 frames.
-    Xử lý độc lập cho từng slot bàn tay:
-    - Slot 1 [0..62]   (Bàn tay 1 / Screen Right)
-    - Slot 2 [63..125] (Bàn tay 2 / Screen Left)
-    """
-    if len(sequence) == 0:
-        return sequence
-
-    out = sequence.copy()
-    slots = [(0, 63), (63, 126)]
-    if out.shape[1] >= 177:
-        slots.append((126, 177))
-
-    for start_col, end_col in slots:
-        is_present = np.abs(out[:, start_col:end_col]).sum(axis=1) > 1e-4
-        present_indices = np.where(is_present)[0]
-
-        if len(present_indices) < 2:
-            continue
-
-        for i in range(len(present_indices) - 1):
-            idx_prev = present_indices[i]
-            idx_next = present_indices[i + 1]
-            gap = idx_next - idx_prev - 1
-
-            if 1 <= gap <= max_gap:
-                prev_vals = out[idx_prev, start_col:end_col]
-                next_vals = out[idx_next, start_col:end_col]
-                for step, k in enumerate(range(idx_prev + 1, idx_next), start=1):
-                    alpha = step / (gap + 1)
-                    out[k, start_col:end_col] = (1.0 - alpha) * prev_vals + alpha * next_vals
-
-    return out
-
-
 def extract_hands_from_mediapipe(results) -> tuple[np.ndarray, bool]:
-    """
-    Trích xuất 126 đặc trưng (Slot 1 [0..62] và Slot 2 [63..125]) từ kết quả MediaPipe Hands.
-    Khớp 100% với phân bố không gian trong normalization.npz:
-    - Slot 1 (0..62): Bàn tay ở nửa phải khung hình (Mean X ~ 0.61, wrist X >= 0.49).
-    - Slot 2 (63..125): Bàn tay ở nửa trái khung hình (Mean X ~ 0.36, wrist X < 0.49).
-    - Bàn tay không phát hiện: giữ 0.0 (chuẩn hóa element_zero_mask sẽ giữ nguyên 0.0).
-    """
-    slot1 = np.zeros(63, dtype=np.float32)
-    slot2 = np.zeros(63, dtype=np.float32)
-    has_hand = False
-
-    if results.multi_hand_landmarks:
-        has_hand = True
-        detected_hands = []
-        for hand in results.multi_hand_landmarks:
-            pts = np.array([[p.x, p.y, p.z] for p in hand.landmark], dtype=np.float32).flatten()
-            wrist_x = float(hand.landmark[0].x)
-            detected_hands.append((wrist_x, pts))
-
-        if len(detected_hands) == 1:
-            wrist_x, pts = detected_hands[0]
-            if wrist_x >= 0.49:
-                slot1 = pts
-            else:
-                slot2 = pts
-        elif len(detected_hands) >= 2:
-            detected_hands.sort(key=lambda item: item[0], reverse=True)
-            slot1 = detected_hands[0][1]
-            slot2 = detected_hands[1][1]
-
-    return np.concatenate([slot1, slot2]), has_hand
+    """Same MediaPipe image landmarks and reported handedness as the web client."""
+    hands = np.zeros((2, 63), dtype=np.float32)
+    scores = [-1.0, -1.0]
+    for hand, info in zip(results.multi_hand_landmarks or (), results.multi_handedness or ()):
+        if not info.classification or len(hand.landmark) != 21:
+            continue
+        category = info.classification[0]
+        slot = {"Left": 0, "Right": 1}.get(category.label)
+        if slot is None or category.score <= scores[slot]:
+            continue
+        points = np.array([(p.x, p.y, p.z) for p in hand.landmark], dtype=np.float32)
+        if np.isfinite(points).all():
+            hands[slot] = points.ravel()
+            scores[slot] = category.score
+    return hands.ravel(), bool(hands.any())
 
 
 def extract_holistic_from_mediapipe(results) -> tuple[np.ndarray, bool]:
@@ -490,205 +236,31 @@ def extract_keypoints_from_image(image_bgr: np.ndarray, detector) -> tuple[np.nd
     return extract_holistic_from_mediapipe(results)
 
 
-def align_spatial_hands(sequence: np.ndarray) -> tuple[np.ndarray, str]:
-    """
-    Căn chỉnh slot không gian cho chuỗi landmarks:
-    - Với chuỗi 177 chiều (Holistic): slot 1 là Left Hand, slot 2 là Right Hand, slot 3 là Pose 0..16, giữ nguyên.
-    - Với chuỗi 126 chiều (legacy): căn chỉnh theo wrist X.
-    """
-    aligned = sequence.copy()
-    num_frames = len(aligned)
-    if num_frames == 0:
-        return aligned, "Chuỗi rỗng"
-
-    if aligned.shape[1] >= 177:
-        h1_cnt = int(np.sum(np.abs(aligned[:, :63]).sum(axis=1) > 1e-4))
-        h2_cnt = int(np.sum(np.abs(aligned[:, 63:126]).sum(axis=1) > 1e-4))
-        return aligned, f"Holistic 177 (LeftHand={h1_cnt}f, RightHand={h2_cnt}f, Pose=17pts)"
-
-    h1_present = np.abs(aligned[:, :63]).sum(axis=1) > 1e-4
-    h2_present = np.abs(aligned[:, 63:126]).sum(axis=1) > 1e-4
-    both_present = h1_present & h2_present
-    any_present = h1_present | h2_present
-
-    total_hand_frames = int(np.sum(any_present))
-    two_hand_frames = int(np.sum(both_present))
-
-    if total_hand_frames == 0:
-        return aligned, "Không có tay"
-
-    is_two_handed = two_hand_frames >= max(5, int(total_hand_frames * 0.15))
-
-    if not is_two_handed:
-        wrist_xs = []
-        hand_pts_per_frame = []
-
-        for t in range(num_frames):
-            s1_active = h1_present[t]
-            s2_active = h2_present[t]
-
-            if s1_active and not s2_active:
-                wrist_x = float(aligned[t, 0])
-                pts = aligned[t, :63].copy()
-            elif s2_active and not s1_active:
-                wrist_x = float(aligned[t, 63])
-                pts = aligned[t, 63:126].copy()
-            elif s1_active and s2_active:
-                wrist_x = float(aligned[t, 63]) if aligned[t, 63] < 0.49 else float(aligned[t, 0])
-                pts = (aligned[t, 63:126] if aligned[t, 63] < 0.49 else aligned[t, :63]).copy()
-            else:
-                wrist_x = None
-                pts = None
-
-            if wrist_x is not None:
-                wrist_xs.append(wrist_x)
-            hand_pts_per_frame.append(pts)
-
-        avg_wrist_x = float(np.mean(wrist_xs)) if wrist_xs else 0.5
-        target_slot = 2 if avg_wrist_x < 0.49 else 1
-
-        for t in range(num_frames):
-            pts = hand_pts_per_frame[t]
-            aligned[t, :] = 0.0
-            if pts is not None:
-                if target_slot == 2:
-                    aligned[t, 63:126] = pts
-                else:
-                    aligned[t, :63] = pts
-
-        slot_desc = (
-            f"Cử chỉ 1 tay -> Slot 2 Right Hand [63..125] (avg wrist X={avg_wrist_x:.3f} < 0.49)"
-            if target_slot == 2
-            else f"Cử chỉ 1 tay -> Slot 1 Left Hand [0..62] (avg wrist X={avg_wrist_x:.3f} >= 0.49)"
-        )
-        return aligned, slot_desc
-
-    else:
-        for t in range(num_frames):
-            if both_present[t]:
-                wrist1_x = aligned[t, 0]
-                wrist2_x = aligned[t, 63]
-                if wrist1_x < wrist2_x:
-                    tmp = aligned[t, :63].copy()
-                    aligned[t, :63] = aligned[t, 63:126]
-                    aligned[t, 63:126] = tmp
-            elif h1_present[t] and not h2_present[t]:
-                wrist_x = aligned[t, 0]
-                if wrist_x < 0.49:
-                    aligned[t, 63:126] = aligned[t, :63]
-                    aligned[t, :63] = 0.0
-            elif h2_present[t] and not h1_present[t]:
-                wrist_x = aligned[t, 63]
-                if wrist_x >= 0.49:
-                    aligned[t, :63] = aligned[t, 63:126]
-                    aligned[t, 63:126] = 0.0
-
-        slot_desc = f"Cử chỉ 2 tay ({two_hand_frames}/{total_hand_frames} frames active song song)"
-        return aligned, slot_desc
-
-
-# ==============================================================================
-# LÕI TIỀN XỬ LÝ & SUY LUẬN CHUNG (SHARED INFERENCE PIPELINE) CHO VIDEO VÀ CAMERA
-# ==============================================================================
-def shared_inference_pipeline(
-    raw_sequence: np.ndarray,
-    source_name: str = "Pipeline",
-    min_hand_frames: int = MIN_HAND_FRAMES,
-    prefer_original: bool | None = None,
-) -> tuple[dict, str, dict, dict, int, int, str, tuple[float, float, float], np.ndarray | None]:
-    """
-    LÕI TIỀN XỬ LÝ & SUY LUẬN CHUNG (SHARED INFERENCE PIPELINE) CHO CẢ VIDEO VÀ CAMERA:
-    1. Kiểm tra số frame có bàn tay: Yêu cầu tối thiểu min_hand_frames >= 6 frames.
-    2. Cắt lát khoảng thời gian chuyển động chính (từ first_hand_idx đến last_hand_idx).
-    3. Căn chỉnh slot không gian theo chuẩn normalization.npz (Screen Right: Slot 1 [0..62], Screen Left: Slot 2 [63..125]).
-    4. Gap Interpolation: Lấp khoảng trống 1-4 frames bị mất tay giữa chừng do motion blur (tuyệt đối không điền số 0).
-    5. Static Frame Trimming: Lọc bỏ các frame đứng yên (displacement < 0.006) ở đầu và cuối chuỗi, chỉ giữ lại đoạn chuyển động chính (tối thiểu 6 frames, tối đa 60 frames).
-    6. Co giãn đều (np.linspace / resample_sequence) về đúng 60 frames (TUYỆT ĐỐI KHÔNG chèn zero-padding).
-    7. Dự đoán song song 2 chiều (evaluate_dual_orientation: original vs flipped mirror).
-    8. Áp dụng cùng ngưỡng tin cậy CONFIDENCE_THRESHOLD (0.42) để chặn đoán mò.
-    """
-    if prefer_original is None:
-        prefer_original = (source_name == "Video Upload")
-
-    if raw_sequence is None or len(raw_sequence) == 0:
-        empty_pred = {"label_id": "-1", "label_name": "Không phát hiện ký hiệu", "confidence": 0.0, "top3": [], "top_predictions": []}
-        return empty_pred, "none", empty_pred, empty_pred, 0, 0, "Không có dữ liệu", (0.0, 0.0, 0.0), None
-
-    has_hand = (np.abs(raw_sequence[:, :63]).sum(axis=1) > 1e-4) | (np.abs(raw_sequence[:, 63:126]).sum(axis=1) > 1e-4)
-    hand_indices = np.where(has_hand)[0]
-    valid_hand_frames = len(hand_indices)
-
-    if valid_hand_frames < min_hand_frames:
-        empty_pred = {
-            "label_id": "-1",
-            "label_name": "Không phát hiện ký hiệu",
-            "confidence": 0.0,
-            "top3": [],
-            "top_predictions": [],
-        }
-        return empty_pred, "none", empty_pred, empty_pred, valid_hand_frames, 0, f"Số frame có tay ({valid_hand_frames}) < {min_hand_frames}", (0.0, 0.0, 0.0), None
-
-    first_idx = hand_indices[0]
-    last_idx = hand_indices[-1]
-    active_raw = raw_sequence[first_idx : last_idx + 1]
-
-    # 1. Căn chỉnh slot không gian theo chuẩn normalization.npz
-    aligned, slot_desc = align_spatial_hands(active_raw)
-
-    # 2. Gap Interpolation: Lấp khoảng trống 1-4 frames bị mất tay giữa chừng do motion blur
-    gap_filled = interpolate_missing_hand_gaps(aligned, max_gap=4)
-
-    # 3. Lọc bỏ các frame hoàn toàn trống còn lại (nếu có khoảng trống lớn > 4 frames do nghỉ lâu)
-    has_any_hand = (np.abs(gap_filled[:, :63]).sum(axis=1) > 1e-4) | (np.abs(gap_filled[:, 63:126]).sum(axis=1) > 1e-4)
-    clean_frames = gap_filled[has_any_hand]
-    if len(clean_frames) >= min_hand_frames:
-        gap_filled = clean_frames
-
-    # 4. Static Frame Trimming: Loại bỏ các frame đứng yên (displacement < 0.006) ở đầu và cuối chuỗi
-    min_trim_frames = min(len(gap_filled), max(min_hand_frames, 12))
-    trimmed, drop_front, drop_back = trim_static_boundary_frames(
-        gap_filled, min_displacement=0.006, min_remaining_frames=min_trim_frames
-    )
-
-    # 5. Co giãn tuyến tính về đúng 60 frames (TUYỆT ĐỐI KHÔNG zero-padding)
+def shared_inference_pipeline(sequence: np.ndarray, *, input_stage: InputStage) -> dict:
+    """Stateless prediction. The caller declares whether temporal sampling is complete."""
     classifier = get_classifier()
-    seq_resampled = resample_sequence(trimmed, target_len=classifier.seq_len)
+    if input_stage not in ("raw", "sampled"):
+        raise ValueError("Unknown input stage")
+    if sequence.ndim != 2 or sequence.shape[1] != classifier.input_size or not np.isfinite(sequence).all():
+        raise ValueError("Invalid landmark sequence")
+    if input_stage == "sampled" and len(sequence) != classifier.seq_len:
+        raise ValueError("Invalid sampled sequence length")
 
-    # 6. Tính thống kê min/max/mean sau chuẩn hóa (slot-based zero-masking)
-    norm_seq = np.zeros_like(seq_resampled)
-    norm_slots = [(0, 63), (63, 126)]
-    if classifier.input_size >= 177:
-        norm_slots.append((126, 177))
-    for t in range(len(seq_resampled)):
-        for start_col, end_col in norm_slots:
-            if np.abs(seq_resampled[t, start_col:end_col]).sum() > 1e-4:
-                norm_seq[t, start_col:end_col] = (
-                    seq_resampled[t, start_col:end_col] - classifier.mean[start_col:end_col]
-                ) / (classifier.std[start_col:end_col] + 1e-8)
-    s_min = float(np.min(norm_seq))
-    s_max = float(np.max(norm_seq))
-    s_mean = float(np.mean(norm_seq))
-    stats = (s_min, s_max, s_mean)
+    empty = {"label_id": "-1", "label_name": "Không phát hiện ký hiệu",
+             "confidence": 0.0, "top_predictions": []}
+    observed = np.count_nonzero(np.any(sequence[:, :126] != 0, axis=1))
+    if observed < (MIN_HAND_FRAMES if input_stage == "raw" else 1):
+        return empty
 
-    # 7. Dự đoán song song 2 chiều (đối chiếu gốc vs đối xứng gương webcam)
-    best_pred, chosen, pred_orig, pred_flipped = evaluate_dual_orientation(
-        seq_resampled,
-        source_name=source_name,
-        prefer_original=prefer_original,
-    )
-
-    # 8. Xử lý ngưỡng tin cậy CONFIDENCE_THRESHOLD (0.42)
-    result = dict(best_pred)
-    pred_lbl = result.get("label_name", "").lower()
-    conf = float(result.get("confidence", 0.0))
-
-    if pred_lbl in ["non-sign", "không phát hiện ký hiệu"] or conf < CONFIDENCE_THRESHOLD:
-        result["label_id"] = "-1"
-        result["label_name"] = "Không phát hiện ký hiệu" if source_name == "Video Upload" else "Chưa rõ ký hiệu"
-        result["confidence"] = 0.0 if source_name == "Video Upload" else round(conf, 4)
-        result["top_predictions"] = []
-
-    return result, chosen, pred_orig, pred_flipped, valid_hand_frames, len(trimmed), slot_desc, stats, seq_resampled
+    if input_stage == "raw":
+        sequence = resample_sequence(sequence, classifier.seq_len)
+    if ORIENTATION == "flipped":
+        sequence = flip_sequence_mirror(sequence)
+    prediction = classifier.predict(sequence)
+    if (prediction["label_id"] == str(classifier.non_sign_id) or prediction["label_name"].casefold() == "non-sign"
+            or prediction["confidence"] < CONFIDENCE_THRESHOLD):
+        return empty
+    return prediction
 
 
 def extract_video_raw_sequence(video_path: Path) -> tuple[np.ndarray, int, int, dict[str, Any]]:
@@ -696,7 +268,7 @@ def extract_video_raw_sequence(video_path: Path) -> tuple[np.ndarray, int, int, 
     Đọc toàn bộ video (step = 1, không skip frame, auto-orientation),
     chuẩn hóa kích thước (max_w=640, giữ aspect ratio), chuyển BGR -> RGB,
     và trích xuất keypoints bằng MediaPipe Hands (static_image_mode=False,
-    model_complexity=0, min_detection_confidence=0.3, min_tracking_confidence=0.3).
+    model_complexity=1, min_detection_confidence=0.5, min_tracking_confidence=0.5).
     Trả về: (raw_sequence, total_frames, valid_hand_frames, video_meta).
     """
     cv2, mp = _vision_modules()
@@ -792,49 +364,13 @@ def extract_video_raw_sequence(video_path: Path) -> tuple[np.ndarray, int, int, 
     return raw_array, total_frames, valid_hand_frames, video_meta
 
 
-def process_video_keypoints(
-    video_path: Path,
-) -> tuple[dict, str, dict, dict, int, int, int, str, tuple[float, float, float], np.ndarray | None, dict[str, Any]]:
-    """
-    Xử lý video tải lên và dự đoán qua shared_inference_pipeline.
-    """
-    raw_sequence, total_frames, valid_hand_frames, video_meta = extract_video_raw_sequence(video_path)
-    if valid_hand_frames < MIN_HAND_FRAMES or len(raw_sequence) == 0:
-        empty_pred = {"label_id": "-1", "label_name": "Không phát hiện ký hiệu", "confidence": 0.0, "top3": [], "top_predictions": []}
-        return empty_pred, "none", empty_pred, empty_pred, total_frames, valid_hand_frames, 0, "Không có tay", (0.0, 0.0, 0.0), None, video_meta
-
-    result, chosen, pred_orig, pred_flipped, valid_cnt, trim_cnt, slot_desc, stats, norm_seq = shared_inference_pipeline(
-        raw_sequence,
-        source_name="Video Upload",
-        min_hand_frames=MIN_HAND_FRAMES,
-        prefer_original=True,
-    )
-    return result, chosen, pred_orig, pred_flipped, total_frames, valid_cnt, trim_cnt, slot_desc, stats, norm_seq, video_meta
-
-
-def process_camera_sequence(
-    raw_sequence: np.ndarray,
-    source_name: str = "Webcam Stream",
-) -> tuple[dict, str, dict, dict, int, int, str, tuple[float, float, float]]:
-    """
-    Xử lý chuỗi keypoints từ Camera qua shared_inference_pipeline.
-    """
-    result, chosen, pred_orig, pred_flipped, valid_cnt, trim_cnt, slot_desc, stats, _ = shared_inference_pipeline(
-        raw_sequence,
-        source_name=source_name,
-        min_hand_frames=MIN_HAND_FRAMES,
-        prefer_original=False,
-    )
-    return result, chosen, pred_orig, pred_flipped, valid_cnt, trim_cnt, slot_desc, stats
+def process_video_keypoints(video_path: Path) -> dict:
+    sequence, _, _, _ = extract_video_raw_sequence(video_path)
+    return shared_inference_pipeline(sequence, input_stage="raw")
 
 
 def process_camera_frames(frames: list[np.ndarray], source_name: str = "Camera") -> dict[str, Any]:
-    """
-    Xử lý danh sách frame ảnh BGR từ Webcam:
-    1. Trích xuất keypoints bằng MediaPipe Python (tự động resize max_w=640, model_complexity=0, BGR -> RGB).
-    2. Chuyển sang mảng numpy và xử lý bằng shared_inference_pipeline.
-    3. Trả về kết quả Top-1 kèm log terminal chi tiết.
-    """
+    """Extract raw landmarks from BGR camera frames once."""
     classifier = get_classifier()
     cv2, mp = _vision_modules()
     if cv2 is None or mp is None or not frames:
@@ -844,10 +380,6 @@ def process_camera_frames(frames: list[np.ndarray], source_name: str = "Camera")
             "confidence": 0.0,
             "top_predictions": [],
         }
-
-    first_frame = frames[0]
-    frame_h, frame_w = first_frame.shape[:2]
-    aspect_ratio = (frame_w / frame_h) if frame_h > 0 else 1.0
 
     all_frames: list[np.ndarray] = []
 
@@ -882,39 +414,7 @@ def process_camera_frames(frames: list[np.ndarray], source_name: str = "Camera")
             "top_predictions": [],
         }
 
-    raw_array = np.array(all_frames, dtype=np.float32)
-    result, chosen, pred_orig, pred_flipped, hand_cnt, trim_cnt, slot_desc, stats, _ = shared_inference_pipeline(
-        raw_array, source_name=source_name, min_hand_frames=MIN_HAND_FRAMES, prefer_original=False
-    )
-
-    top3_orig = format_top3(pred_orig)
-    top3_flip = format_top3(pred_flipped)
-    s_min, s_max, s_mean = stats
-    log_line = (
-        f"\n{'='*70}\n"
-        f"[CAMERA FRAMES] Nguồn: {source_name}\n"
-        f"  - Kích thước & Tỷ lệ : {frame_w}x{frame_h} (Aspect Ratio: {aspect_ratio:.2f}) -> MediaPipe max_w=640\n"
-        f"  - Khung hình nhận diện: {hand_cnt}/{len(all_frames)} frames có tay (Sau Static Trimming: {trim_cnt} frames)\n"
-        f"  - Slot Hand Alignment: {slot_desc}\n"
-        f"  - Chuẩn hóa npz      : min={s_min:.3f}, max={s_max:.3f}, mean={s_mean:.3f}\n"
-        f"  - Chuỗi GỐC (Orig)    : Top-3: {top3_orig}\n"
-        f"  - Chuỗi ĐẢO (Flipped) : Top-3: {top3_flip}\n"
-        f"  - LỰA CHỌN CHIỀU      : {chosen.upper()}\n"
-        f"  - KẾT QUẢ TOP-1       : '{result.get('label_name')}' (Độ tin cậy: {result.get('confidence', 0.0)*100:.1f}%)\n"
-        f"{'='*70}\n"
-    )
-    logger.info(log_line.strip())
-    print(log_line)
-
-    raw_output = {
-        "label_id": str(result["label_id"]),
-        "label_name": str(result["label_name"]),
-        "confidence": round(float(result["confidence"]), 4),
-        "top_predictions": result.get("top_predictions", []),
-    }
-    if source_name == "Webcam Frame-Stream":
-        return camera_prediction_smoother.update(raw_output)
-    return raw_output
+    return shared_inference_pipeline(np.asarray(all_frames, dtype=np.float32), input_stage="raw")
 
 
 @router.post(
@@ -1026,12 +526,12 @@ def convert_126_to_177(sequence_126: np.ndarray) -> np.ndarray:
     "/predict",
     response_model=GesturePredictResponse,
     status_code=status.HTTP_200_OK,
-    summary="Nhận diện cử chỉ tay từ chuỗi 60 frames (Smart Trimming & Mirror Checking)"
+    summary="Nhận diện từ chuỗi landmarks thô hoặc đã lấy mẫu",
 )
 def predict_gesture(payload: GesturePredictRequest, response: Response):
     # 1. Kiểm tra độ dài chuỗi frames
     classifier = get_classifier()
-    if len(payload.sequence) != classifier.seq_len:
+    if payload.input_stage == "sampled" and len(payload.sequence) != classifier.seq_len:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Cần đúng {classifier.seq_len} khung hình. Đã nhận: {len(payload.sequence)}"
@@ -1040,7 +540,7 @@ def predict_gesture(payload: GesturePredictRequest, response: Response):
     # 2. Chuyển đổi sang numpy array và kiểm tra kích thước (hỗ trợ 126 từ frontend hoặc 177 Holistic)
     try:
         input_data = np.array(payload.sequence, dtype=np.float32)
-        if input_data.ndim != 2 or input_data.shape[0] != classifier.seq_len:
+        if input_data.ndim != 2:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Dữ liệu không đúng kích thước ({classifier.seq_len}, {classifier.input_size}). Nhận được: {input_data.shape}"
@@ -1065,42 +565,13 @@ def predict_gesture(payload: GesturePredictRequest, response: Response):
             detail=f"Lỗi định dạng dữ liệu: {str(e)}"
         )
 
-    # 3. Gọi pipeline xử lý camera (Static Trimming, Mirror Check, 60 frames resampling)
     try:
         started_at = perf_counter()
-        result, chosen, pred_orig, pred_flipped, hand_cnt, trim_cnt, slot_desc, stats = process_camera_sequence(
-            input_data, source_name="Webcam Stream"
-        )
+        result = shared_inference_pipeline(input_data, input_stage=payload.input_stage)
         inference_ms = (perf_counter() - started_at) * 1000
         response.headers["X-Gesture-Inference-Ms"] = f"{inference_ms:.1f}"
 
-        # In log chi tiết ra terminal
-        top3_orig = format_top3(pred_orig)
-        top3_flip = format_top3(pred_flipped)
-        s_min, s_max, s_mean = stats
-        log_line = (
-            f"\n{'='*70}\n"
-            f"[CAMERA PREDICT] Nhận diện camera realtime:\n"
-            f"  - Frames đầu vào     : {len(input_data)} frames (Số frame có bàn tay: {hand_cnt} frames)\n"
-            f"  - Static Trimming    : Cắt frame tĩnh đầu/cuối (displacement < 0.006) -> Còn {trim_cnt} frames -> Nội suy về 60 frames\n"
-            f"  - Slot Hand Alignment: {slot_desc}\n"
-            f"  - Chuẩn hóa npz      : min={s_min:.3f}, max={s_max:.3f}, mean={s_mean:.3f}\n"
-            f"  - Chuỗi GỐC (Orig)   : Top-3: {top3_orig}\n"
-            f"  - Chuỗi ĐẢO (Flipped): Top-3: {top3_flip}\n"
-            f"  - LỰA CHỌN CHIỀU     : {chosen.upper()}\n"
-            f"  - KẾT QUẢ TOP-1      : '{result.get('label_name')}' (Độ tin cậy: {result.get('confidence', 0.0)*100:.1f}%, time={inference_ms:.1f}ms)\n"
-            f"{'='*70}\n"
-        )
-        print(log_line)
-        logger.info(log_line.strip())
-
-        smoothed = camera_prediction_smoother.update(result)
-        return {
-            "label_id": str(smoothed["label_id"]),
-            "label_name": str(smoothed["label_name"]),
-            "confidence": round(float(smoothed["confidence"]), 4),
-            "top_predictions": smoothed.get("top_predictions", []),
-        }
+        return result
     except Exception as e:
         logger.exception("Lỗi trong quá trình suy luận mô hình Camera")
         raise HTTPException(
@@ -1152,59 +623,13 @@ def predict_video_gesture(
                 destination.write(chunk)
 
         started_at = perf_counter()
-        result, chosen, pred_orig, pred_flipped, total_frames, valid_hand_frames, trim_cnt, slot_desc, stats, norm_seq, video_meta = process_video_keypoints(input_path)
+        result = process_video_keypoints(input_path)
 
         inference_ms = (perf_counter() - started_at) * 1000
         if response is not None:
             response.headers["X-Gesture-Inference-Ms"] = f"{inference_ms:.1f}"
 
-        if norm_seq is None or result.get("label_id") == "-1":
-            log_line = (
-                f"\n{'='*70}\n"
-                f"[VIDEO UPLOAD] Không phát hiện cử chỉ tay hợp lệ:\n"
-                f"  - Tệp video           : {video_file.filename} ({written_bytes/1024:.1f} KB)\n"
-                f"  - Kích thước & Tỷ lệ  : {video_meta['width']}x{video_meta['height']} (Aspect Ratio: {video_meta['aspect_ratio']:.2f}, {video_meta['fps']:.1f} fps)\n"
-                f"  - Tổng số frame video : {total_frames} frames\n"
-                f"  - Frame có bàn tay    : {valid_hand_frames} frames (< {MIN_HAND_FRAMES} frames hoặc dưới ngưỡng {CONFIDENCE_THRESHOLD})\n"
-                f"  - KẾT QUẢ             : 'Không phát hiện ký hiệu' (Độ tin cậy: {result.get('confidence', 0.0)*100:.1f}%) - Chặn không đoán mò\n"
-                f"{'='*70}\n"
-            )
-            logger.info(log_line.strip())
-            print(log_line)
-            return {
-                "label_id": "-1",
-                "label_name": "Không phát hiện ký hiệu",
-                "confidence": 0.0,
-                "top_predictions": result.get("top_predictions", []),
-            }
-
-        top3_orig = format_top3(pred_orig)
-        top3_flip = format_top3(pred_flipped)
-        s_min, s_max, s_mean = stats
-        log_line = (
-            f"\n{'='*70}\n"
-            f"[VIDEO UPLOAD] Nhận diện video thành công:\n"
-            f"  - Tệp video           : {video_file.filename} ({written_bytes/1024:.1f} KB)\n"
-            f"  - Kích thước & Tỷ lệ  : {video_meta['width']}x{video_meta['height']} (Aspect Ratio: {video_meta['aspect_ratio']:.2f}, {video_meta['fps']:.1f} fps) -> MediaPipe max_w=640\n"
-            f"  - Tổng số frame video : {total_frames} frames (Số frame có bàn tay: {valid_hand_frames} frames, Sau Static Trimming: {trim_cnt} frames)\n"
-            f"  - Slot Hand Alignment: {slot_desc}\n"
-            f"  - Chuẩn hóa npz      : min={s_min:.3f}, max={s_max:.3f}, mean={s_mean:.3f}\n"
-            f"  - Mảng keypoints      : {norm_seq.shape} (Nội suy mượt toàn bộ frame có tay, triệt tiêu 0.0 giả)\n"
-            f"  - Chuỗi GỐC (Orig)    : Top-3: {top3_orig}\n"
-            f"  - Chuỗi ĐẢO (Flipped) : Top-3: {top3_flip}\n"
-            f"  - LỰA CHỌN CHIỀU      : {chosen.upper()}\n"
-            f"  - KẾT QUẢ TOP-1       : '{result.get('label_name')}' (Độ tin cậy: {result.get('confidence', 0.0)*100:.1f}%, time={inference_ms:.1f}ms)\n"
-            f"{'='*70}\n"
-        )
-        logger.info(log_line.strip())
-        print(log_line)
-
-        return {
-            "label_id": str(result["label_id"]),
-            "label_name": str(result["label_name"]),
-            "confidence": round(float(result["confidence"]), 4),
-            "top_predictions": result.get("top_predictions", []),
-        }
+        return result
     except HTTPException:
         raise
     except Exception as e:
@@ -1225,7 +650,7 @@ def predict_video_gesture(
     "/predict/frames",
     response_model=GesturePredictResponse,
     status_code=status.HTTP_200_OK,
-    summary="Nhận diện cử chỉ tay từ danh sách frame ảnh webcam (Smart Trimming & Mirror Checking)",
+    summary="Nhận diện cử chỉ tay từ danh sách frame ảnh webcam",
 )
 def predict_camera_frames(payload: GestureCameraFramesRequest, response: Response = None):
     if not payload.frames:
@@ -1269,7 +694,7 @@ def predict_camera_frames(payload: GestureCameraFramesRequest, response: Respons
     "/predict/camera-clip",
     response_model=GesturePredictResponse,
     status_code=status.HTTP_200_OK,
-    summary="Nhận diện cử chỉ tay từ đoạn clip ghi hình webcam (Smart Trimming & Mirror Checking)",
+    summary="Nhận diện cử chỉ tay từ đoạn clip ghi hình webcam",
 )
 def predict_camera_clip(
     video_file: UploadFile = File(...),

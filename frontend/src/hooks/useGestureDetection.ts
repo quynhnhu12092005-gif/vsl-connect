@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { DrawingUtils, FilesetResolver, HandLandmarker, type HandLandmarkerResult } from '@mediapipe/tasks-vision';
 import { gestureDetectionConfig, type GestureInputSource } from '../config/gestureDetection';
-import {
-  resampleKeypointsSequence,
-  calculateLandmarkDisplacement,
-  EMPTY_FEATURES,
-} from '../utils/gestureInterpolation';
+import { EMPTY_FEATURES } from '../utils/gestureInterpolation';
+import { GestureSession } from '../utils/gestureSession';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 const PREDICT_URL = `${API_BASE_URL}/api/v1/gesture/predict`;
 const PREDICT_VIDEO_URL = `${API_BASE_URL}/api/v1/gesture/predict/video`;
 
-export { resampleKeypointsSequence };
+export { resampleKeypointsSequence } from '../utils/gestureInterpolation';
 export type TopPrediction = { label_id: string; label_name: string; confidence: number };
 export type TopPredictionItem = { label: string; confidence: number };
 export type GesturePrediction = {
@@ -85,19 +82,17 @@ function hasFiniteLandmarks(landmarks: readonly Landmark[]) {
   ));
 }
 
-/**
- * Thứ tự đặc trưng khớp 100% với pipeline huấn luyện mô hình:
- * - 21 điểm x 3 tọa độ (x, y, z) cho bàn tay Trái (indices 0..62)
- * - 21 điểm x 3 tọa độ (x, y, z) cho bàn tay Phải (indices 63..125)
- * Tuyệt đối không lật tọa độ X của keypoints để giữ nguyên vẹn không gian huấn luyện.
- */
+// Detector labels refer to the original image, independent of the mirrored preview.
 export function extract126Landmarks(results: HandLandmarkerResult): number[] {
   const values = Array<number>(EMPTY_FEATURES).fill(0);
+  const scores = [-1, -1];
   results.landmarks.forEach((landmarks, handIndex) => {
     if (!hasFiniteLandmarks(landmarks)) return;
     const label = toHandLabel(results.handednesses[handIndex]?.[0]?.categoryName);
     const offset = label === 'Left' ? 0 : label === 'Right' ? 63 : -1;
-    if (offset < 0) return;
+    const score = results.handednesses[handIndex]?.[0]?.score ?? 0;
+    if (offset < 0 || score <= scores[offset / 63]) return;
+    scores[offset / 63] = score;
 
     landmarks.forEach((point, pointIndex) => {
       const index = offset + pointIndex * 3;
@@ -213,6 +208,7 @@ export function useGestureDetection(
   videoRef: RefObject<HTMLVideoElement | null>,
   canvasRef: RefObject<HTMLCanvasElement | null>,
   logPredictions: boolean = gestureDetectionConfig.debug.consoleLogging,
+  minEventConfidence = 0,
 ) {
   const landmarkerRef = useRef<HandLandmarker | null>(null);
   const landmarkerModeRef = useRef<DetectorMode | null>(null);
@@ -221,14 +217,7 @@ export function useGestureDetection(
   const processingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const qualityCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Bộ gom cử chỉ thông minh (Gesture Sequence Buffer & Debounce)
-  const gestureBufferRef = useRef<number[][]>([]);
-  const isCollectingRef = useRef(false);
-  const consecutiveMissingHandsRef = useRef(0);
-  const stillCountRef = useRef(0);
-  const prevFeaturesRef = useRef<number[] | null>(null);
-  const cooldownUntilRef = useRef(0);
-  const waitingForHandResetRef = useRef(false);
+  const session = useRef(new GestureSession(gestureDetectionConfig.sequence));
   const isPredictingRef = useRef(false);
 
   const currentSourceRef = useRef<GestureInputSource>('camera');
@@ -357,7 +346,7 @@ export function useGestureDetection(
       handednessScores: hands.length
         ? hands.map((hand) => `${hand.label}: ${hand.handednessScore === null ? 'N/A' : hand.handednessScore.toFixed(2)}`).join(', ')
         : 'N/A',
-      framesCollected: gestureBufferRef.current.length,
+      framesCollected: session.current.length,
       inferenceMs: lastInferenceMsRef.current,
       prediction: prev.prediction,
       predictionConfidence: prev.predictionConfidence,
@@ -365,11 +354,12 @@ export function useGestureDetection(
   }, [videoRef]);
 
   /**
-   * Gửi chuỗi 60 frames đã nội suy đều xuống Backend dự đoán qua POST /api/v1/gesture/predict.
+   * Send raw observations. Only the server samples to the model length.
    * Áp dụng cờ khóa Request Locking (isPredicting) để chống nghẽn và chồng chéo.
    */
   const submitSequenceToBackend = useCallback(async (
     sequence: number[][],
+    segment: number,
     currentHands: HandDebugInfo[],
   ) => {
     if (isPredictingRef.current) return;
@@ -386,7 +376,7 @@ export function useGestureDetection(
       const response = await fetch(PREDICT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sequence }),
+        body: JSON.stringify({ sequence, input_stage: 'raw' }),
         signal: controller.signal,
       });
 
@@ -398,10 +388,11 @@ export function useGestureDetection(
       const serverTime = Number(response.headers.get('X-Gesture-Inference-Ms'));
       const inferenceMs = Number.isFinite(serverTime) ? serverTime : performance.now() - requestStartedAt;
 
-      if (!mountedRef.current) return;
-
-      setPrediction(result);
-      if (result.label_id !== '-1') {
+      if (controller.signal.aborted || !mountedRef.current) return;
+      const emit = (result.label_id === '-1' || result.confidence >= minEventConfidence)
+        && session.current.accept(segment, result.label_id);
+      if (emit || result.label_id === '-1') setPrediction(result);
+      if (emit) {
         setRecognitionHistory((prev) => [result, ...prev].slice(0, 10));
       }
 
@@ -422,9 +413,6 @@ export function useGestureDetection(
         );
       }
 
-      // Trạng thái nghỉ giữa 2 từ (Cooldown ~0.5s) và đợi hạ tay / đổi tư thế
-      cooldownUntilRef.current = performance.now() + gestureDetectionConfig.sequence.interGestureCooldownMs;
-      waitingForHandResetRef.current = true;
       setPhase('ready');
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -434,13 +422,13 @@ export function useGestureDetection(
         setDetectionError('Không thể nhận diện ký hiệu từ camera. Hãy kiểm tra kết nối tới backend rồi thử lại.');
       }
     } finally {
-      if (requestControllerRef.current === controller) requestControllerRef.current = null;
-      isPredictingRef.current = false;
-      if (mountedRef.current) {
-        setIsPredicting(false);
+      if (requestControllerRef.current === controller) {
+        requestControllerRef.current = null;
+        isPredictingRef.current = false;
+        if (mountedRef.current) setIsPredicting(false);
       }
     }
-  }, [logPredictions, publishDebug]);
+  }, [logPredictions, minEventConfidence, publishDebug]);
 
   /**
    * Nhận diện file video tải lên qua POST /api/v1/gesture/predict/video (Độc lập 100% với camera).
@@ -483,9 +471,8 @@ export function useGestureDetection(
       requestControllerRef.current = null;
       isPredictingRef.current = false;
     }
-    gestureBufferRef.current = [];
-    isCollectingRef.current = false;
-    consecutiveMissingHandsRef.current = 0;
+    session.current.reset();
+    if (mountedRef.current && clearPrediction) setRecognitionHistory([]);
     updateDetectedHands(0);
     setHandInfo([]);
     setPhase('idle');
@@ -511,11 +498,7 @@ export function useGestureDetection(
         return;
       }
 
-      gestureBufferRef.current = [];
-      isCollectingRef.current = false;
-      consecutiveMissingHandsRef.current = 0;
-      stillCountRef.current = 0;
-      prevFeaturesRef.current = null;
+      session.current.reset();
       isPredictingRef.current = false;
       lastVideoTimeRef.current = -1;
       lastTimestampRef.current = -1;
@@ -582,102 +565,12 @@ export function useGestureDetection(
                 qualityRef.current = nextQuality;
                 setFrameQuality(nextQuality);
               }
-
-              // ================================================================
-              // BỘ GOM CỬ CHỈ THÔNG MINH CHO CAMERA REALTIME (DEBOUNCE + LOCK)
-              // ================================================================
               if (source === 'camera') {
-                // 1. Cờ khóa Request Locking: nếu đang chờ kết quả từ Backend thì không gửi chồng chéo
-                if (isPredictingRef.current) {
-                  publishDebug(hands);
-                  animationFrameRef.current = requestAnimationFrame(processFrame);
-                  return;
-                }
-
-                // 2. Cooldown nghỉ giữa 2 từ (~0.5s) hoặc chờ người dùng hạ tay / chuẩn bị động tác mới
-                if (now < cooldownUntilRef.current) {
-                  publishDebug(hands);
-                  animationFrameRef.current = requestAnimationFrame(processFrame);
-                  return;
-                }
-
-                // Nếu đang chờ người dùng hạ tay sau từ trước:
-                if (waitingForHandResetRef.current) {
-                  if (hands.length === 0 || now > cooldownUntilRef.current + 800) {
-                    waitingForHandResetRef.current = false;
-                  } else {
-                    // Người dùng chưa hạ tay, tiếp tục chờ
-                    publishDebug(hands);
-                    animationFrameRef.current = requestAnimationFrame(processFrame);
-                    return;
-                  }
-                }
-
-                const features = extract126Landmarks(results);
-
-                if (hands.length > 0) {
-                  consecutiveMissingHandsRef.current = 0;
-
-                  if (!isCollectingRef.current) {
-                    // Bắt đầu thu cử chỉ mới khi phát hiện tay
-                    isCollectingRef.current = true;
-                    gestureBufferRef.current = [features];
-                    stillCountRef.current = 0;
-                    prevFeaturesRef.current = features;
-                    setPhase('collecting');
-                  } else {
-                    // Đang ghi nhận chuỗi chuyển động
-                    gestureBufferRef.current.push(features);
-                    setPhase('collecting');
-
-                    // Chốt trần đúng 60 frames:
-                    // Nếu người dùng giữ tay lâu, KHÔNG được gom vượt quá 60 frames — tự động chốt và gửi dự đoán ngay khi đủ 60 frames
-                    if (gestureBufferRef.current.length >= 60) {
-                      const raw = gestureBufferRef.current.slice(0, 60);
-                      gestureBufferRef.current = [];
-                      isCollectingRef.current = false;
-                      stillCountRef.current = 0;
-                      void submitSequenceToBackend(raw, hands);
-                    }
-                  }
-                } else {
-                  // Mất bàn tay trong frame hiện tại
-                  consecutiveMissingHandsRef.current += 1;
-                  stillCountRef.current = 0;
-                  prevFeaturesRef.current = null;
-
-                  if (isCollectingRef.current) {
-                    // Debounce: Nếu chỉ mất tay 1-4 frames do vung tay nhanh bị mờ:
-                    if (consecutiveMissingHandsRef.current <= gestureDetectionConfig.sequence.maxTemporaryDropFrames) {
-                      // KHÔNG XÓA BUFFER, lặp lại frame cuối để giữ quỹ đạo liền mạch (tối đa 60 frames)
-                      if (gestureBufferRef.current.length > 0 && gestureBufferRef.current.length < 60) {
-                        gestureBufferRef.current.push([...gestureBufferRef.current[gestureBufferRef.current.length - 1]]);
-                      }
-                      setPhase('collecting');
-                    } else if (consecutiveMissingHandsRef.current >= gestureDetectionConfig.sequence.dropHandFrames) {
-                      // Không phát hiện tay liên tiếp từ 8 frames trở lên: người dùng đã hạ tay nghỉ -> Chốt cử chỉ!
-                      const raw = [...gestureBufferRef.current];
-                      gestureBufferRef.current = [];
-                      isCollectingRef.current = false;
-
-                      // Lọc bỏ các frames lặp tạm thời khi hạ tay để chuỗi ký hiệu sạch
-                      const validCount = Math.max(0, raw.length - gestureDetectionConfig.sequence.maxTemporaryDropFrames);
-                      const cleanRaw = validCount >= gestureDetectionConfig.sequence.minGestureFrames
-                        ? raw.slice(0, validCount)
-                        : raw;
-
-                      // Nếu người dùng hạ tay sớm (từ 12 đến dưới 60 frames):
-                      // Nội suy đều (np.linspace / resampleKeypointsSequence) lên đúng 60 frames rồi gửi dự đoán
-                      if (cleanRaw.length >= gestureDetectionConfig.sequence.minGestureFrames) {
-                        const resampled = resampleKeypointsSequence(cleanRaw, 60);
-                        void submitSequenceToBackend(resampled, hands);
-                      } else {
-                        setPhase('no-hand');
-                      }
-                    }
-                  } else {
-                    setPhase('no-hand');
-                  }
+                const batch = session.current.push(extract126Landmarks(results), isPredictingRef.current);
+                if (batch) {
+                  void submitSequenceToBackend(batch.frames, batch.segment, hands);
+                } else if (!isPredictingRef.current) {
+                  setPhase(session.current.length ? 'collecting' : 'no-hand');
                 }
               }
 
@@ -707,7 +600,7 @@ export function useGestureDetection(
       landmarkerRef.current?.close();
       landmarkerRef.current = null;
       landmarkerModeRef.current = null;
-      gestureBufferRef.current = [];
+      session.current.reset();
     };
   }, []);
 

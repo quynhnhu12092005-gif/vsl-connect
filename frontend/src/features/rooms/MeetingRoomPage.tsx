@@ -466,7 +466,7 @@ export function MeetingRoomPage({ code, minimized, onJoined, onEnded }: {
   const participants = snapshot?.participants ?? [];
   const self = participants.find(member => member.id === snapshot?.self_id);
   const captionAudio = flags.microphone_on ? localStream?.getAudioTracks()[0] : undefined;
-  const captionVideo = flags.camera_on ? localStream?.getVideoTracks()[0] : undefined;
+  const captionVideo = flags.camera_on && !reconnecting ? localStream?.getVideoTracks()[0] : undefined;
   const visiblePinned = participants.some(member => member.id === pinned) ? pinned : null;
   const miniParticipant = visiblePinned ?? participants.find(member => member.id !== snapshot?.self_id && member.camera_on)?.id
     ?? (flags.camera_on ? snapshot?.self_id : participants.find(member => member.id !== snapshot?.self_id)?.id) ?? snapshot?.self_id;
@@ -524,7 +524,7 @@ export function MeetingRoomPage({ code, minimized, onJoined, onEnded }: {
             onPin={() => setPinned(previous => previous === member.id ? null : member.id)} />;
         })}
       </section>
-      <RoomCaptions lines={captions} participants={participants} selfId={snapshot.self_id}
+      <RoomCaptions key={code} lines={captions} participants={participants} selfId={snapshot.self_id}
         show={showCaptions} onToggle={() => setShowCaptions(value => !value)}
         audioTrack={captionAudio} videoTrack={captionVideo} video={ownVideo} speech={speechCaptions} sign={signCaptions}
         onSpeech={() => setSpeechCaptions(value => !value)} onSign={() => setSignCaptions(value => !value)}

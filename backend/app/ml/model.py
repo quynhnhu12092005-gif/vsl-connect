@@ -173,6 +173,7 @@ class GestureClassifier:
         else:
             self.attention_dim = 32
 
+        self.non_sign_id = int(checkpoint["non_sign_id"])
         self.normalization_method = str(
             config.get("normalization_method")
             or (checkpoint.get("normalization_method") if isinstance(checkpoint, dict) else None)
@@ -219,9 +220,9 @@ class GestureClassifier:
                 f"received mean={mean_arr.shape}, std={std_arr.shape}."
             )
 
-        # Xử lý an toàn: thay thế NaN/Inf và các giá trị std <= 0 bằng 1.0 để tránh chia cho 0
-        self.mean = np.where(np.isfinite(mean_arr), mean_arr, 0.0).astype(np.float32)
-        self.std = np.where((std_arr > 0) & np.isfinite(std_arr), std_arr, 1.0).astype(np.float32)
+        if not np.isfinite(mean_arr).all() or not np.isfinite(std_arr).all() or (std_arr <= 0).any():
+            raise ValueError("Normalization requires finite means and positive finite std.")
+        self.mean, self.std = mean_arr, std_arr
 
         # 4. Khởi tạo Model và nạp state_dict (khớp 100% kích thước)
         self.model = GestureLSTM(
@@ -253,36 +254,16 @@ class GestureClassifier:
         )
 
     def preprocess(self, sequence: np.ndarray) -> torch.Tensor:
-        """
-        Chuẩn hóa chuỗi landmarks đầu vào (seq_len, input_size).
-        Áp dụng công thức (X - mean) / (std + 1e-8) với zero-masking theo từng slot:
-        - Slot 1 [0..62]   : Tay trái (21x3)
-        - Slot 2 [63..125] : Tay phải (21x3)
-        - Slot 3 [126..176]: Pose thân trên 0..16 (17x3, khi input_size == 177)
-        """
+        """Apply the checkpoint normalization once, preserving exact zeros."""
         if sequence.shape != (self.seq_len, self.input_size) or not np.isfinite(sequence).all():
             raise ValueError(
                 f"Sequence must be finite and match shape ({self.seq_len}, {self.input_size}), "
                 f"received shape={sequence.shape}."
             )
 
-        norm_sequence = np.zeros_like(sequence, dtype=np.float32)
-        if self.normalization_method == "element_zero_mask":
-            seq_f32 = sequence.astype(np.float32)
-            mask = np.abs(seq_f32) > 1e-6
-            norm_sequence = np.where(mask, (seq_f32 - self.mean) / (self.std + 1e-8), 0.0).astype(np.float32)
-        elif self.input_size >= 126:
-            slots = [(0, 63), (63, 126)]
-            if self.input_size >= 177:
-                slots.append((126, 177))
-            for t in range(self.seq_len):
-                for start_col, end_col in slots:
-                    if np.abs(sequence[t, start_col:end_col]).sum() > 1e-4:
-                        norm_sequence[t, start_col:end_col] = (
-                            sequence[t, start_col:end_col] - self.mean[start_col:end_col]
-                        ) / (self.std[start_col:end_col] + 1e-8)
-        else:
-            norm_sequence = (sequence.astype(np.float32) - self.mean) / (self.std + 1e-8)
+        raw = np.asarray(sequence, dtype=np.float32)
+        norm_sequence = ((raw - self.mean) / self.std).astype(np.float32)
+        norm_sequence[raw == 0] = 0.0
 
         if not np.isfinite(norm_sequence).all():
             raise ValueError("Normalization produced non-finite values.")

@@ -21,6 +21,7 @@ services:
     image: vsl-connect-backend:local
     build: ./backend
     environment: &backend_environment
+      GESTURE_ORIENTATION: ${GESTURE_ORIENTATION:-original}
       TIDB_HOST: ${TIDB_HOST:-}
       TIDB_PORT: ${TIDB_PORT:-4000}
       TIDB_USER: ${TIDB_USER:-}

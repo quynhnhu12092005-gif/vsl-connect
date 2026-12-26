@@ -82,17 +82,22 @@ export function SignCaptions({ video, track, onCaption }: {
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [startupError, setStartupError] = useState(false);
-  const { startDetection, prediction, detectionError, isDetecting } = useGestureDetection(video, canvas, false);
+  const { startDetection, stopDetection, prediction, detectionError, isDetecting } = useGestureDetection(video, canvas, false, .65);
+  const emitted = useRef<typeof prediction>(null);
   useEffect(() => {
     let cancelled = false;
     const start = setTimeout(() => {
       void startDetection('camera').catch(() => { if (!cancelled) setStartupError(true); });
     }, 0);
-    return () => { cancelled = true; clearTimeout(start); };
-  }, [startDetection]);
+    const end = () => { cancelled = true; clearTimeout(start); stopDetection(); };
+    track.addEventListener('ended', end);
+    return () => { track.removeEventListener('ended', end); end(); };
+  }, [startDetection, stopDetection, track]);
   useEffect(() => {
-    if (!prediction || prediction.label_id === '-1' || prediction.confidence < .65
+    if (!prediction || prediction.label_id === '-1'
       || track.readyState !== 'live' || !track.enabled) return;
+    if (emitted.current === prediction) return;
+    emitted.current = prediction;
     const caption = createCaption('sign', prediction.label_name);
     if (caption) onCaption(caption);
   }, [prediction, track, onCaption]);
